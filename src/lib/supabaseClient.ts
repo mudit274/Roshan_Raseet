@@ -1,7 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim();
+const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim();
 
 export function isSupabaseClientConfigured(): boolean {
   return Boolean(
@@ -16,7 +16,7 @@ export const supabase: SupabaseClient | null = isSupabaseClientConfigured()
   ? createClient(supabaseUrl!, supabaseAnonKey!)
   : null;
 
-export type RealtimeStatus = 'SUBSCRIBED' | 'CONNECTING' | 'UNCONFIGURED' | 'ERROR';
+export type RealtimeStatus = 'SUBSCRIBED' | 'CONNECTING' | 'POLLING' | 'UNCONFIGURED' | 'ERROR';
 
 export interface RealtimeChangeNotice {
   table: string;
@@ -37,7 +37,7 @@ const WATCHED_TABLES = [
 ] as const;
 
 export function subscribeRoshniRealtime(
-  onStatus: (status: RealtimeStatus) => void,
+  onStatus: (status: RealtimeStatus, detail?: string) => void,
   onTableChange: (notice: RealtimeChangeNotice) => void
 ): () => void {
   if (!supabase) {
@@ -75,13 +75,40 @@ export function subscribeRoshniRealtime(
     );
   }
 
-  channel.subscribe((status) => {
-    if (status === 'SUBSCRIBED') onStatus('SUBSCRIBED');
-    else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') onStatus('ERROR');
-    else onStatus('CONNECTING');
+  let fallbackPollTimer: ReturnType<typeof setInterval> | null = null;
+  let lastHeartbeatTick = 0;
+
+  const startFallbackPolling = (reason?: string) => {
+    onStatus('POLLING', reason);
+    if (fallbackPollTimer) return;
+    fallbackPollTimer = setInterval(() => {
+      lastHeartbeatTick++;
+      onTableChange({
+        table: 'poll_sync',
+        eventType: 'SYNC',
+        recordId: String(lastHeartbeatTick),
+        timestamp: Date.now(),
+      });
+    }, 3000);
+  };
+
+  channel.subscribe((status, err) => {
+    if (status === 'SUBSCRIBED') {
+      if (fallbackPollTimer) {
+        clearInterval(fallbackPollTimer);
+        fallbackPollTimer = null;
+      }
+      onStatus('SUBSCRIBED');
+    } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+      console.warn('Supabase Realtime fallback to 3s polling:', err?.message || status);
+      startFallbackPolling(err?.message || status);
+    } else {
+      onStatus('CONNECTING');
+    }
   });
 
   return () => {
+    if (fallbackPollTimer) clearInterval(fallbackPollTimer);
     if (supabase) {
       void supabase.removeChannel(channel);
     }

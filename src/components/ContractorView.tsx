@@ -155,10 +155,6 @@ export function ContractorView({
 
   async function handleSubmitProof() {
     if (!selectedWo || !processed) return;
-    if (!supabase) {
-      setErrorMsg('Supabase client not configured in .env.');
-      return;
-    }
 
     setSubmitting(true);
     setErrorMsg(null);
@@ -171,15 +167,19 @@ export function ContractorView({
       // 1. Get signed Supabase Storage upload URL + cryptographic capture nonce
       const uploadTicket = await api.getUploadUrl(selectedWo.wo_id);
 
-      // 2. Upload face-blurred JPEG directly to Supabase Storage (bypasses Netlify 4.5MB limit)
-      const { error: upErr } = await supabase.storage
-        .from('repair-proofs')
-        .uploadToSignedUrl(uploadTicket.imagePath, uploadTicket.token, processed.blob, {
-          contentType: 'image/jpeg',
-        });
-
-      if (upErr) {
-        throw new Error(`Storage upload failed: ${upErr.message}`);
+      // 2. Upload face-blurred JPEG directly to Supabase Storage (with server relay fallback if blocked)
+      let fallbackImageBase64: string | undefined;
+      if (supabase) {
+        const { error: upErr } = await supabase.storage
+          .from('repair-proofs')
+          .uploadToSignedUrl(uploadTicket.imagePath, uploadTicket.token, processed.blob, {
+            contentType: 'image/jpeg',
+          });
+        if (upErr) {
+          fallbackImageBase64 = processed.previewDataUrl;
+        }
+      } else {
+        fallbackImageBase64 = processed.previewDataUrl;
       }
 
       // Apply optional GPS spoof offset (~1m = 0.000009 deg lat)
@@ -192,6 +192,7 @@ export function ContractorView({
         woId: selectedWo.wo_id,
         imagePath: uploadTicket.imagePath,
         imageUrl: uploadTicket.publicUrl,
+        fallbackImageBase64,
         imageDhash: dhashToSend,
         uploadLat: targetPole.lat + latOffset,
         uploadLon: targetPole.lon,

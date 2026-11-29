@@ -16,6 +16,7 @@ export function App() {
   const [session, setSession] = useState<AuthSession | null>(null);
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [realtimeStatus, setRealtimeStatus] = useState<RealtimeStatus>('CONNECTING');
+  const [realtimeDetail, setRealtimeDetail] = useState<string>('');
   const [realtimeNotice, setRealtimeNotice] = useState<RealtimeChangeNotice | null>(null);
 
   useEffect(() => {
@@ -25,7 +26,10 @@ export function App() {
       .then((res) => setSession(res.session))
       .catch(() => setSession(null));
 
-    const unsubscribe = subscribeRoshniRealtime(setRealtimeStatus, setRealtimeNotice);
+    const unsubscribe = subscribeRoshniRealtime((status, detail) => {
+      setRealtimeStatus(status);
+      if (detail) setRealtimeDetail(detail);
+    }, setRealtimeNotice);
     return unsubscribe;
   }, []);
 
@@ -58,18 +62,21 @@ export function App() {
           {/* Live Status Pills */}
           <div className="flex flex-wrap items-center gap-2 text-[11px]">
             <span
+              title={realtimeDetail || 'Supabase Realtime status'}
               className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-semibold ${
                 realtimeStatus === 'SUBSCRIBED'
                   ? 'bg-emerald-500/20 text-emerald-100'
+                  : realtimeStatus === 'POLLING'
+                  ? 'bg-sky-500/25 text-sky-100'
                   : 'bg-amber-500/20 text-amber-100'
               }`}
             >
-              {realtimeStatus === 'SUBSCRIBED' ? (
+              {realtimeStatus === 'SUBSCRIBED' || realtimeStatus === 'POLLING' ? (
                 <Wifi className="h-3 w-3" />
               ) : (
                 <WifiOff className="h-3 w-3" />
               )}
-              DB Live: {realtimeStatus}
+              DB Live: {realtimeStatus === 'POLLING' ? 'LIVE SYNC (3s)' : realtimeStatus}
             </span>
             {health && (
               <span className="rounded-full bg-white/10 px-2.5 py-1 text-stone-100">
@@ -116,7 +123,7 @@ export function App() {
       </header>
 
       <main className="mx-auto max-w-7xl px-4 py-6">
-        {realtimeNotice && (
+        {realtimeNotice && realtimeNotice.table !== 'poll_sync' && (
           <div className="mb-4 flex items-center justify-between rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs text-amber-950">
             <span>
               Live DB Update: <strong>{realtimeNotice.table}</strong> ({realtimeNotice.eventType})

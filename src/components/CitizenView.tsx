@@ -41,21 +41,28 @@ export function CitizenView({ realtimeNotice }: CitizenViewProps) {
   const chunksRef = useRef<Blob[]>([]);
 
   const loadPublicMapAndSms = useCallback(async (masked?: string) => {
-    if (!supabase) return;
-    const [{ data: polesData }, { data: woData }, { data: smsData }] = await Promise.all([
-      supabase.from('poles').select('*').order('pole_id'),
-      supabase.from('work_orders').select('*').order('updated_at', { ascending: false }),
-      masked
-        ? supabase
-            .from('sms_logs')
-            .select('*')
-            .eq('phone_masked', masked)
-            .order('created_at', { ascending: true })
-        : supabase.from('sms_logs').select('*').order('created_at', { ascending: true }).limit(10),
-    ]);
-    if (polesData) setPoles(polesData as Pole[]);
-    if (woData) setWorkOrders(woData as WorkOrder[]);
-    if (smsData) setSmsLogs(smsData as SMSLog[]);
+    try {
+      const res = await api.publicFeed(masked);
+      setPoles(res.poles);
+      setWorkOrders(res.workOrders);
+      setSmsLogs(res.smsLogs);
+    } catch {
+      if (!supabase) return;
+      const [{ data: polesData }, { data: woData }, { data: smsData }] = await Promise.all([
+        supabase.from('poles').select('*').order('pole_id'),
+        supabase.from('work_orders').select('*').order('updated_at', { ascending: false }),
+        masked
+          ? supabase
+              .from('sms_logs')
+              .select('*')
+              .eq('phone_masked', masked)
+              .order('created_at', { ascending: true })
+          : supabase.from('sms_logs').select('*').order('created_at', { ascending: true }).limit(10),
+      ]);
+      if (polesData) setPoles(polesData as Pole[]);
+      if (woData) setWorkOrders(woData as WorkOrder[]);
+      if (smsData) setSmsLogs(smsData as SMSLog[]);
+    }
   }, []);
 
   const refreshCitizenReceipts = useCallback(
@@ -396,11 +403,11 @@ export function CitizenView({ realtimeNotice }: CitizenViewProps) {
       {/* Right Column: Live Ward Map + Citizen Receipts */}
       <div className="space-y-5 lg:col-span-6">
         <div className="rounded-2xl border border-stone-300 bg-white p-4 shadow-sm">
-          <div className="mb-2 flex items-center justify-between">
+          <div className="mb-2 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
             <h3 className="text-sm font-bold text-brand-forest">
               Ward GIS Poles &amp; 15 m Clustering Map (Click a pole to pin)
             </h3>
-            <span className="text-[11px] text-stone-500">
+            <span className="shrink-0 text-[11px] text-stone-500">
               Red = Faulty · Purple = Feeder Outage · Green = Lit
             </span>
           </div>

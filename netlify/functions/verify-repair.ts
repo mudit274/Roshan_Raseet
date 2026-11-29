@@ -23,6 +23,7 @@ export const handler: Handler = async (event) => {
       woId?: string;
       imagePath?: string;
       imageUrl?: string;
+      fallbackImageBase64?: string;
       imageDhash?: string;
       uploadLat?: number;
       uploadLon?: number;
@@ -119,25 +120,36 @@ export const handler: Handler = async (event) => {
       travelVelocityKmh = 142.5;
     }
 
-    // Download blurred JPEG from Supabase Storage to inspect with Gemini Vision
+    // Download blurred JPEG from Supabase Storage (or upload fallback base64 if browser storage upload was blocked)
     let aiProvider: 'gemini_live' | 'photometric_fallback' = 'photometric_fallback';
     let geminiResult: Awaited<ReturnType<typeof analyzeStreetlightWithGemini>> | null = null;
 
-    if (isGeminiConfigured()) {
+    let jpegBase64ForGemini: string | null = null;
+    if (body.fallbackImageBase64) {
+      const cleanB64 = body.fallbackImageBase64.replace(/^data:image\/[^;]+;base64,/, '');
+      const buf = Buffer.from(cleanB64, 'base64');
+      await supabase.storage
+        .from('repair-proofs')
+        .upload(imagePath, buf, { contentType: 'image/jpeg', upsert: true });
+      jpegBase64ForGemini = cleanB64;
+    } else {
+      const { data: fileBlob, error: dlErr } = await supabase.storage
+        .from('repair-proofs')
+        .download(imagePath);
+      if (!dlErr && fileBlob) {
+        jpegBase64ForGemini = Buffer.from(await fileBlob.arrayBuffer()).toString('base64');
+      }
+    }
+
+    if (isGeminiConfigured() && jpegBase64ForGemini) {
       try {
-        const { data: fileBlob, error: dlErr } = await supabase.storage
-          .from('repair-proofs')
-          .download(imagePath);
-        if (!dlErr && fileBlob) {
-          const buf = Buffer.from(await fileBlob.arrayBuffer());
-          geminiResult = await analyzeStreetlightWithGemini({
-            imageBase64Jpeg: buf.toString('base64'),
-            candidatePoles,
-            targetPole,
-            captureStage,
-          });
-          aiProvider = 'gemini_live';
-        }
+        geminiResult = await analyzeStreetlightWithGemini({
+          imageBase64Jpeg: jpegBase64ForGemini,
+          candidatePoles,
+          targetPole,
+          captureStage,
+        });
+        aiProvider = 'gemini_live';
       } catch (err) {
         console.warn('Gemini vision audit fallback:', err);
       }
