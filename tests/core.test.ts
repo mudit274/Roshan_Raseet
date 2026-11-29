@@ -259,9 +259,14 @@ describe('Auth, Nonces & Phone Masking', () => {
     expect(verifyCaptureNonce(`${nonce}tamper`, 'WO-123', 'CON-01')).toBe(false);
   });
 
-  it('normalizes and masks Indian phone numbers', () => {
+  it('normalizes and masks Indian and international E.164 phone numbers', () => {
     const e164 = normalizeIndianPhone('9876543210');
     expect(e164).toBe('+919876543210');
     expect(maskPhone(e164)).toBe('+91 ••••••3210');
+
+    expect(normalizeIndianPhone('+91 98765 43210')).toBe('+919876543210');
+    expect(normalizeIndianPhone('09876543210')).toBe('+919876543210');
+    expect(normalizeIndianPhone('+1 415 555 2671')).toBe('+14155552671');
+    expect(maskPhone('+14155552671')).toBe('+1 ••••••2671');
   });
 });

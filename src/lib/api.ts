@@ -147,7 +147,7 @@ export const api = {
       clusteredIntoExistingWo: boolean;
       feederOutageDetected: boolean;
       matchedBy: string;
-      sms: { provider: string; deliveryStatus: string };
+      sms: { provider: string; deliveryStatus: string; detail?: string };
     }>('/api/submit-complaint', {
       method: 'POST',
       body: JSON.stringify(payload),

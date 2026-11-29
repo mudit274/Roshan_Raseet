@@ -9,11 +9,12 @@ import { PhoneSimulator } from './PhoneSimulator';
 
 interface CitizenViewProps {
   realtimeNotice: RealtimeChangeNotice | null;
+  textbeeLive?: boolean;
 }
 
 const REQUIRE_OTP = import.meta.env.VITE_REQUIRE_CITIZEN_OTP === 'true';
 
-export function CitizenView({ realtimeNotice }: CitizenViewProps) {
+export function CitizenView({ realtimeNotice, textbeeLive = false }: CitizenViewProps) {
   const [phoneInput, setPhoneInput] = useState('9876543210');
   const [otpInput, setOtpInput] = useState('');
   const [activePhone, setActivePhone] = useState<string | null>(null);
@@ -184,8 +185,9 @@ export function CitizenView({ realtimeNotice }: CitizenViewProps) {
     setSubmitting(true);
     setFeedback(null);
     try {
+      const targetPhone = phoneInput.trim();
       const res = await api.submitComplaint({
-        phone: activePhone || phoneInput,
+        phone: targetPhone,
         complaintText,
         translatedText: translatedPreview || undefined,
         nlpProvider: translatedPreview ? nlpProviderPreview : undefined,
@@ -197,17 +199,22 @@ export function CitizenView({ realtimeNotice }: CitizenViewProps) {
         poleIdOverride: selectedPole?.pole_id,
       });
 
-      setActivePhone(activePhone || phoneInput);
       setTranslatedPreview('');
+      const smsNote =
+        res.sms.provider === 'TEXTBEE'
+          ? 'Real SMS dispatched to your phone via TextBee.'
+          : res.sms.detail
+          ? `SMS fell back to simulator (${res.sms.deliveryStatus}: ${res.sms.detail}).`
+          : `SMS logged (${res.sms.provider}).`;
       setFeedback({
         type: 'ok',
         text: `Receipt ${res.receipt.receipt_token} issued for ${res.pole.pole_id}. ${
           res.clusteredIntoExistingWo
             ? `Grouped into open WorkOrder ${res.workOrder.wo_id} within 15 m, while keeping your own confirmation receipt.`
-            : `Assigned WorkOrder ${res.workOrder.wo_id} (${res.sms.provider}).`
-        }`,
+            : `Assigned WorkOrder ${res.workOrder.wo_id}.`
+        } ${smsNote}`,
       });
-      await refreshCitizenReceipts(activePhone || phoneInput);
+      await refreshCitizenReceipts(targetPhone);
     } catch (err) {
       setFeedback({
         type: 'err',
@@ -255,11 +262,23 @@ export function CitizenView({ realtimeNotice }: CitizenViewProps) {
               <input
                 id="c-phone"
                 type="tel"
-                inputMode="numeric"
-                maxLength={10}
+                inputMode="tel"
+                maxLength={20}
                 value={phoneInput}
-                onChange={(e) => setPhoneInput(e.target.value)}
-                placeholder="9876543210"
+                onChange={(e) => {
+                  const nextVal = e.target.value;
+                  setPhoneInput(nextVal);
+                  if (activePhone) {
+                    const nextTail = nextVal.replace(/\D/g, '').slice(-10);
+                    const activeTail = activePhone.replace(/\D/g, '').slice(-10);
+                    if (nextTail !== activeTail) {
+                      setActivePhone(null);
+                      setPhoneMasked('');
+                      setReceipts([]);
+                    }
+                  }
+                }}
+                placeholder="+91 9876543210"
                 className="rr-input font-mono"
               />
             </div>
@@ -657,6 +676,7 @@ export function CitizenView({ realtimeNotice }: CitizenViewProps) {
             phone={activePhone || phoneInput}
             receipts={receipts}
             smsLogs={smsLogs}
+            textbeeLive={textbeeLive}
             onVerdictSubmitted={() => void refreshCitizenReceipts(activePhone || phoneInput)}
           />
         </div>

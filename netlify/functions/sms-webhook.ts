@@ -13,27 +13,64 @@ export const handler: Handler = async (event) => {
     return jsonResponse(405, { error: 'Method not allowed' });
   }
 
-  const secret = process.env.TEXTBEE_WEBHOOK_SECRET;
+  const secret = (process.env.TEXTBEE_WEBHOOK_SECRET || '').trim();
   if (secret) {
-    const provided =
+    const directSecret =
       event.headers['x-webhook-secret'] ||
       event.headers['x-textbee-secret'] ||
       event.queryStringParameters?.secret;
-    if (provided !== secret) {
-      return jsonResponse(401, { error: 'Invalid webhook secret.' });
+    const rawSig = (
+      event.headers['x-textbee-signature'] ||
+      event.headers['X-Textbee-Signature'] ||
+      ''
+    )
+      .trim()
+      .replace(/^sha256=/i, '');
+    const expectedHmac = crypto
+      .createHmac('sha256', secret)
+      .update(event.body || '')
+      .digest('hex');
+
+    const directOk = directSecret === secret;
+    const hmacOk =
+      Boolean(rawSig) &&
+      rawSig.length === expectedHmac.length &&
+      crypto.timingSafeEqual(Buffer.from(rawSig, 'utf8'), Buffer.from(expectedHmac, 'utf8'));
+
+    if (!directOk && !hmacOk) {
+      return jsonResponse(401, { error: 'Invalid webhook secret or signature.' });
     }
   }
 
   try {
-    const body = JSON.parse(event.body || '{}') as {
+    const rawBody = event.body || '{}';
+    const contentType = event.headers['content-type'] || event.headers['Content-Type'] || '';
+    let body: {
       sender?: string;
       from?: string;
+      From?: string;
       message?: string;
       text?: string;
+      Body?: string;
+      webhookEvent?: string;
     };
 
-    const rawSender = body.sender || body.from || '';
-    const msg = (body.message || body.text || '').trim();
+    if (contentType.includes('application/x-www-form-urlencoded')) {
+      const params = new URLSearchParams(rawBody);
+      body = {
+        sender: params.get('From') || params.get('sender') || undefined,
+        message: params.get('Body') || params.get('message') || undefined,
+      };
+    } else {
+      body = JSON.parse(rawBody) as typeof body;
+    }
+
+    if (body.webhookEvent && body.webhookEvent !== 'MESSAGE_RECEIVED') {
+      return jsonResponse(200, { ok: true, ignored: true, event: body.webhookEvent });
+    }
+
+    const rawSender = body.sender || body.from || body.From || '';
+    const msg = (body.message || body.text || body.Body || '').trim();
     if (!rawSender || !msg) {
       return jsonResponse(400, { error: 'Missing sender or message body.' });
     }
@@ -42,7 +79,7 @@ export const handler: Handler = async (event) => {
     const phoneMasked = maskPhone(phoneE164);
     const supabase = getSupabaseAdmin();
 
-    // Find most recent pending receipt for this sender
+    // Find matching receipt (prefer explicit receipt token in message, else most recent receipt)
     const { data: contacts } = await supabase
       .from('citizen_contacts')
       .select('receipt_token')
@@ -53,10 +90,14 @@ export const handler: Handler = async (event) => {
       return jsonResponse(404, { error: 'No receipt found for sender phone.' });
     }
 
+    const explicitToken = msg.match(/\bRR-[A-Z0-9-]+\b/i)?.[0]?.toUpperCase();
+    const targetTokens =
+      explicitToken && tokens.includes(explicitToken) ? [explicitToken] : tokens;
+
     const { data: receipt } = await supabase
       .from('citizen_receipts')
       .select('*')
-      .in('receipt_token', tokens)
+      .in('receipt_token', targetTokens)
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle();
@@ -76,7 +117,17 @@ export const handler: Handler = async (event) => {
     });
 
     const trimmedDigit = msg.match(/\b([12])\b/)?.[1];
-    if (!trimmedDigit) {
+    let verdict: 'FIXED' | 'STILL_DARK' | null =
+      trimmedDigit === '1' ? 'FIXED' : trimmedDigit === '2' ? 'STILL_DARK' : null;
+    if (!verdict) {
+      if (/\b(still\s*dark|dark|not\s*fixed|broken|off)\b|बंद|खराब|अंधेरा/i.test(msg)) {
+        verdict = 'STILL_DARK';
+      } else if (/\b(fixed|lit|working|yes|ok|done)\b|ठीक|जल|सही/i.test(msg)) {
+        verdict = 'FIXED';
+      }
+    }
+
+    if (!verdict) {
       await dispatchSms({
         phoneE164,
         receiptToken: receipt.receipt_token,
@@ -85,7 +136,6 @@ export const handler: Handler = async (event) => {
       return jsonResponse(200, { ok: true, parsed: null });
     }
 
-    const verdict = trimmedDigit === '1' ? 'FIXED' : 'STILL_DARK';
     const nextWoStatus = verdict === 'FIXED' ? 'CLOSED_VERIFIED' : 'REOPENED_ESCALATED';
 
     await supabase
@@ -109,7 +159,16 @@ export const handler: Handler = async (event) => {
       entity_type: 'work_orders',
       entity_id: receipt.wo_id,
       action: 'INBOUND_SMS_REPLY',
-      summary: `Real inbound SMS "${trimmedDigit}" processed for ${receipt.receipt_token} -> ${nextWoStatus}.`,
+      summary: `Real inbound SMS "${msg}" processed for ${receipt.receipt_token} -> ${nextWoStatus}.`,
+    });
+
+    await dispatchSms({
+      phoneE164,
+      receiptToken: receipt.receipt_token,
+      messageBody:
+        verdict === 'FIXED'
+          ? `Roshni Raseed: Recorded FIXED for ${receipt.receipt_token}. Thank you for confirming!`
+          : `Roshni Raseed: Reopened ${receipt.receipt_token} — escalated to Junior Engineer & payout held.`,
     });
 
     return jsonResponse(200, { ok: true, receiptToken: receipt.receipt_token, verdict, nextWoStatus });

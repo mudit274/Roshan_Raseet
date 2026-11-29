@@ -76,16 +76,31 @@ export function makeSessionCookieHeader(jwt: string | null): string {
 }
 
 export function normalizeIndianPhone(raw: string): string {
-  const digits = raw.replace(/\D/g, '');
+  const trimmed = raw.trim();
+  const digits = trimmed.replace(/\D/g, '');
+  if (trimmed.startsWith('+')) {
+    if (digits.length === 12 && digits.startsWith('91')) return `+${digits}`;
+    if (digits.length >= 8 && digits.length <= 15 && !digits.startsWith('91')) {
+      return `+${digits}`;
+    }
+  }
   if (digits.length === 10) return `+91${digits}`;
+  if (digits.length === 11 && digits.startsWith('0')) return `+91${digits.slice(1)}`;
   if (digits.length === 12 && digits.startsWith('91')) return `+${digits}`;
-  if (digits.length >= 10) return `+91${digits.slice(-10)}`;
-  throw new Error('Please enter a valid 10-digit Indian mobile number.');
+  throw new Error('Please enter a valid 10-digit Indian mobile number (or +country E.164 number).');
 }
 
 export function maskPhone(phoneE164: string): string {
   const digits = phoneE164.replace(/\D/g, '');
   const last4 = digits.slice(-4);
+  if (digits.startsWith('91') && digits.length === 12) {
+    return `+91 ••••••${last4}`;
+  }
+  if (phoneE164.startsWith('+') && digits.length > 6) {
+    const ccLen = Math.max(1, digits.length - 10);
+    const cc = digits.slice(0, ccLen);
+    return `+${cc} ••••••${last4}`;
+  }
   return `+91 ••••••${last4}`;
 }
 

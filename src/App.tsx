@@ -238,7 +238,12 @@ export function App() {
         )}
 
         <main className="mx-auto w-full max-w-[1180px] flex-1 px-5 py-7">
-          {activeTab === 'citizen' && <CitizenView realtimeNotice={realtimeNotice} />}
+          {activeTab === 'citizen' && (
+            <CitizenView
+              realtimeNotice={realtimeNotice}
+              textbeeLive={Boolean(health?.integrations.textbee)}
+            />
+          )}
           {activeTab === 'contractor' && (
             <ContractorView
               session={session}

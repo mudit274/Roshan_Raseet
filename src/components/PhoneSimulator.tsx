@@ -7,6 +7,7 @@ interface PhoneSimulatorProps {
   phone: string;
   receipts: CitizenReceipt[];
   smsLogs: SMSLog[];
+  textbeeLive?: boolean;
   onVerdictSubmitted: () => void;
 }
 
@@ -14,6 +15,7 @@ export function PhoneSimulator({
   phone,
   receipts,
   smsLogs,
+  textbeeLive = false,
   onVerdictSubmitted,
 }: PhoneSimulatorProps) {
   const [ivrLoading, setIvrLoading] = useState(false);
@@ -75,7 +77,7 @@ export function PhoneSimulator({
     }
   }
 
-  const hasTextBee = smsLogs.some((s) => s.provider === 'TEXTBEE');
+  const hasTextBee = textbeeLive || smsLogs.some((s) => s.provider === 'TEXTBEE');
 
   return (
     <div className="rr-night overflow-hidden">
@@ -83,7 +85,7 @@ export function PhoneSimulator({
         <h2 className="text-[0.9375rem] font-semibold">SMS and toll-free IVR</h2>
         <span className="rr-chip border-white/15 bg-white/10 text-ink-invert/80">
           <span className="rr-dot bg-moss-300" />
-          <span className="font-mono">{hasTextBee ? 'TEXTBEE' : 'SIMULATOR'}</span>
+          <span className="font-mono">{hasTextBee ? 'TEXTBEE LIVE' : 'SIMULATOR'}</span>
         </span>
       </div>
 
