@@ -39,6 +39,7 @@ export function PhoneSimulator({
         const audio = new Audio(`data:audio/wav;base64,${res.audioBase64}`);
         await audio.play();
       } else if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
         const utter = new SpeechSynthesisUtterance(res.localizedText);
         utter.lang = activeReceipt.language === 'hi' ? 'hi-IN' : 'en-IN';
         window.speechSynthesis.speak(utter);

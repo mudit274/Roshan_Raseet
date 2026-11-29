@@ -34,12 +34,14 @@ export function CitizenView({ realtimeNotice }: CitizenViewProps) {
   const [selectedPole, setSelectedPole] = useState<Pole | null>(null);
 
   const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [stampedTokens, setStampedTokens] = useState<Record<string, boolean>>({});
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const voiceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const loadPublicMapAndSms = useCallback(async (masked?: string) => {
     try {
@@ -99,8 +101,8 @@ export function CitizenView({ realtimeNotice }: CitizenViewProps) {
 
   async function handleStartVoice() {
     setFeedback(null);
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setFeedback({ type: 'err', text: 'Microphone API unavailable in this browser.' });
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setFeedback({ type: 'err', text: 'Microphone recording API unavailable in this browser.' });
       return;
     }
     try {
@@ -111,17 +113,29 @@ export function CitizenView({ realtimeNotice }: CitizenViewProps) {
         if (e.data.size > 0) chunksRef.current.push(e.data);
       };
       recorder.onstop = async () => {
+        if (voiceTimerRef.current) {
+          clearTimeout(voiceTimerRef.current);
+          voiceTimerRef.current = null;
+        }
         stream.getTracks().forEach((t) => t.stop());
         const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        if (blob.size < 400) {
+          setFeedback({
+            type: 'err',
+            text: 'Recording too short — click Speak, talk for 2–5 seconds, then click Stop.',
+          });
+          return;
+        }
+        setTranscribing(true);
         try {
           const wavB64 = await blobTo16kWavBase64(blob);
           const res = await api.bhashiniVoice(wavB64, language);
           setComplaintText(res.nativeTranscript || res.englishTranslation);
           setTranslatedPreview(res.englishTranslation);
-          setNlpProviderPreview('bhashini_live');
+          setNlpProviderPreview(res.provider);
           setFeedback({
             type: 'ok',
-            text: `Transcribed via Bhashini (${language} -> en): "${res.englishTranslation}"`,
+            text: `Transcribed (${res.provider}, ${language} -> en): "${res.englishTranslation}"`,
           });
         } catch (err) {
           setFeedback({
@@ -131,18 +145,36 @@ export function CitizenView({ realtimeNotice }: CitizenViewProps) {
                 ? `${err.message} (You can still type in Hindi/Hinglish/English below.)`
                 : 'Voice processing failed',
           });
+        } finally {
+          setTranscribing(false);
         }
       };
       mediaRecorderRef.current = recorder;
       recorder.start();
       setRecording(true);
+      setFeedback({
+        type: 'ok',
+        text: 'Listening... speak your landmark now, then click Stop (auto-stops at 15s).',
+      });
+      voiceTimerRef.current = setTimeout(() => {
+        if (mediaRecorderRef.current?.state === 'recording') {
+          mediaRecorderRef.current.stop();
+          setRecording(false);
+        }
+      }, 15000);
     } catch {
-      setFeedback({ type: 'err', text: 'Microphone permission denied.' });
+      setFeedback({ type: 'err', text: 'Microphone permission denied in browser.' });
     }
   }
 
   function handleStopVoice() {
-    mediaRecorderRef.current?.stop();
+    if (voiceTimerRef.current) {
+      clearTimeout(voiceTimerRef.current);
+      voiceTimerRef.current = null;
+    }
+    if (mediaRecorderRef.current?.state === 'recording') {
+      mediaRecorderRef.current.stop();
+    }
     setRecording(false);
   }
 
@@ -286,6 +318,7 @@ export function CitizenView({ realtimeNotice }: CitizenViewProps) {
               </div>
               <button
                 type="button"
+                disabled={transcribing}
                 onClick={recording ? handleStopVoice : handleStartVoice}
                 className={`rr-btn rr-btn-sm ${recording ? 'rr-btn-danger' : ''}`}
               >
@@ -299,8 +332,10 @@ export function CitizenView({ realtimeNotice }: CitizenViewProps) {
                   <rect x="7.5" y="2.5" width="5" height="9" rx="2.5" />
                   <path d="M4.5 9a5.5 5.5 0 0 0 11 0M10 14.5V17" />
                 </svg>
-                <span>{recording ? 'Stop' : 'Speak'}</span>
-                <span className="font-mono text-2xs text-ink-faint">Bhashini 16 kHz</span>
+                <span>
+                  {transcribing ? 'Transcribing...' : recording ? 'Stop' : 'Speak'}
+                </span>
+                <span className="font-mono text-2xs text-ink-faint">Bhashini / Gemini</span>
               </button>
             </div>
 

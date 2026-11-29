@@ -143,6 +143,50 @@ Inspect the image carefully and evaluate:
   });
 }
 
+export interface GeminiAudioTranscript {
+  native_transcript: string;
+  english_translation: string;
+}
+
+export async function transcribeAudioComplaintWithGemini(params: {
+  audioBase64Wav: string;
+  sourceLanguage: string;
+}): Promise<GeminiAudioTranscript> {
+  const cleanB64 = params.audioBase64Wav.replace(/^data:audio\/[^;]+;base64,/, '');
+  const prompt = `Listen to this spoken Indian municipal streetlight complaint (hint language: ${params.sourceLanguage}).
+Return JSON with:
+1. native_transcript: accurate verbatim transcript of what was spoken (in Devanagari/regional script or Roman/English as spoken).
+2. english_translation: clear English translation preserving shop/temple/road landmark names and pole numbers.`;
+
+  return callGeminiJson<GeminiAudioTranscript>({
+    contents: [
+      {
+        parts: [
+          { text: prompt },
+          {
+            inline_data: {
+              mime_type: 'audio/wav',
+              data: cleanB64,
+            },
+          },
+        ],
+      },
+    ],
+    generationConfig: {
+      temperature: 0.1,
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: 'OBJECT',
+        properties: {
+          native_transcript: { type: 'STRING' },
+          english_translation: { type: 'STRING' },
+        },
+        required: ['native_transcript', 'english_translation'],
+      },
+    },
+  });
+}
+
 export async function extractLandmarkWithGemini(params: {
   complaintText: string;
   wardPoles: Pole[];

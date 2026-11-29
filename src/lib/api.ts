@@ -84,7 +84,7 @@ export const api = {
       ok: boolean;
       nativeTranscript: string;
       englishTranslation: string;
-      provider: 'bhashini_live';
+      provider: 'bhashini_live' | 'gemini_fallback';
     }>('/api/bhashini-pipeline', {
       method: 'POST',
       body: JSON.stringify({ mode: 'voice_complaint', audioBase64, sourceLanguage }),

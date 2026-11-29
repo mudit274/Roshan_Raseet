@@ -6,7 +6,11 @@ import {
   runBhashiniIvrTts,
   runBhashiniTextTranslate,
 } from './_lib/bhashini';
-import { extractLandmarkWithGemini, isGeminiConfigured } from './_lib/gemini';
+import {
+  extractLandmarkWithGemini,
+  isGeminiConfigured,
+  transcribeAudioComplaintWithGemini,
+} from './_lib/gemini';
 import type { Pole } from '../../shared/types';
 
 export const handler: Handler = async (event) => {
@@ -82,14 +86,26 @@ export const handler: Handler = async (event) => {
             provider: 'bhashini_live',
           });
         } catch (err) {
-          return jsonResponse(502, {
-            error: `Bhashini ASR error: ${err instanceof Error ? err.message : 'failed'}`,
-          });
+          console.warn('Bhashini ASR fallback to Gemini audio:', err);
         }
       }
+
+      if (isGeminiConfigured()) {
+        const gem = await transcribeAudioComplaintWithGemini({
+          audioBase64Wav: body.audioBase64,
+          sourceLanguage: srcLang,
+        });
+        return jsonResponse(200, {
+          ok: true,
+          nativeTranscript: gem.native_transcript,
+          englishTranslation: gem.english_translation,
+          provider: 'gemini_fallback',
+        });
+      }
+
       return jsonResponse(400, {
         error:
-          'Bhashini keys (BHASHINI_USER_ID / BHASHINI_ULCA_API_KEY) not configured on Netlify. Use browser Web Speech or type text.',
+          'Neither Bhashini nor Gemini API keys are configured on Netlify. Add GEMINI_API_KEY or Bhashini keys.',
       });
     }
 
