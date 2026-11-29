@@ -40,6 +40,8 @@ export function ContractorView({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
+  const [cameras, setCameras] = useState<MediaDeviceInfo[]>([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
   const [processed, setProcessed] = useState<ProcessedProofImage | null>(null);
   const [captureStage, setCaptureStage] = useState<CaptureStage>('NIGHT_PROOF');
   const [gpsOffsetM, setGpsOffsetM] = useState(0);
@@ -93,6 +95,15 @@ export function ContractorView({
     };
   }, []);
 
+  useEffect(() => {
+    if (!cameraActive || !videoRef.current || !streamRef.current) return;
+    const video = videoRef.current;
+    video.srcObject = streamRef.current;
+    void video.play().catch((err) => {
+      console.warn('Video play failed:', err);
+    });
+  }, [cameraActive]);
+
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
     setAuthError(null);
@@ -104,35 +115,72 @@ export function ContractorView({
     }
   }
 
-  async function startLiveCamera() {
+  function stopCamera() {
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setCameraActive(false);
+  }
+
+  async function startLiveCamera(overrideDeviceId?: string) {
     setErrorMsg(null);
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setErrorMsg('Camera API unavailable in this browser. Use Demo frames below.');
+      return;
+    }
+
+    stopCamera();
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment' },
-        audio: false,
-      });
+      const targetDevice = overrideDeviceId ?? selectedDeviceId;
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: targetDevice
+            ? { deviceId: { exact: targetDevice }, width: { ideal: 1280 }, height: { ideal: 720 } }
+            : { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false,
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      }
+
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
+        await videoRef.current.play().catch(() => {});
       }
       setCameraActive(true);
-    } catch {
-      setErrorMsg('Camera permission unavailable on this device. Use Demo frames below.');
+
+      const allDevices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+      const videoInputs = allDevices.filter((d) => d.kind === 'videoinput');
+      setCameras(videoInputs);
+      const activeTrackId = stream.getVideoTracks()[0]?.getSettings().deviceId;
+      if (activeTrackId) setSelectedDeviceId(activeTrackId);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? `Camera error: ${err.message}. Check browser permissions or use Demo frames below.`
+          : 'Camera permission unavailable on this device. Use Demo frames below.'
+      );
     }
   }
 
   async function snapLiveCamera() {
-    if (!videoRef.current) return;
     const video = videoRef.current;
+    if (!video || video.readyState < 2 || video.videoWidth === 0) {
+      setErrorMsg('Camera stream is still warming up — wait 1 second and click Capture again.');
+      return;
+    }
     const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth || 800;
-    canvas.height = video.videoHeight || 600;
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
     canvas.getContext('2d')!.drawImage(video, 0, 0, canvas.width, canvas.height);
 
     const out = await processProofCanvas(canvas);
     setProcessed(out);
-    streamRef.current?.getTracks().forEach((t) => t.stop());
-    setCameraActive(false);
+    stopCamera();
   }
 
   async function generateScenarioFrame(scenario: DemoScenarioType) {
@@ -478,21 +526,20 @@ export function ContractorView({
               <div className="rr-panel-body space-y-4">
                 {/* Viewfinder / Blurred Preview */}
                 <div className="rr-night rr-grain relative aspect-[16/9] overflow-hidden">
-                  {cameraActive ? (
-                    <video
-                      ref={videoRef}
-                      autoPlay
-                      playsInline
-                      muted
-                      className="h-full w-full object-cover"
-                    />
-                  ) : processed ? (
+                  <video
+                    ref={videoRef}
+                    autoPlay
+                    playsInline
+                    muted
+                    className={cameraActive ? 'h-full w-full object-cover' : 'hidden'}
+                  />
+                  {!cameraActive && processed ? (
                     <img
                       src={processed.previewDataUrl}
                       alt="Face-blurred capture preview"
                       className="h-full w-full object-cover"
                     />
-                  ) : (
+                  ) : !cameraActive ? (
                     <svg
                       viewBox="0 0 640 360"
                       className="h-full w-full"
@@ -540,7 +587,7 @@ export function ContractorView({
                         {activePole?.stencil_code || 'P-14'}
                       </text>
                     </svg>
-                  )}
+                  ) : null}
 
                   <div className="absolute inset-x-0 bottom-0 flex items-center gap-2 bg-black/45 px-3 py-1.5 font-mono text-2xs text-white/85">
                     <span className="rr-dot bg-clay-300 animate-breathe" />
@@ -553,7 +600,7 @@ export function ContractorView({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {!cameraActive ? (
                     <button
                       type="button"
@@ -563,13 +610,36 @@ export function ContractorView({
                       Open camera
                     </button>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => void snapLiveCamera()}
-                      className="rr-btn rr-btn-sm rr-btn-ink"
-                    >
-                      Capture and blur faces
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void snapLiveCamera()}
+                        className="rr-btn rr-btn-sm rr-btn-ink"
+                      >
+                        Capture and blur faces
+                      </button>
+                      <button
+                        type="button"
+                        onClick={stopCamera}
+                        className="rr-btn rr-btn-sm"
+                      >
+                        Close camera
+                      </button>
+                      {cameras.length > 1 && (
+                        <select
+                          aria-label="Select camera"
+                          value={selectedDeviceId}
+                          onChange={(e) => void startLiveCamera(e.target.value)}
+                          className="rr-select !min-h-[36px] !w-auto text-xs"
+                        >
+                          {cameras.map((cam, idx) => (
+                            <option key={cam.deviceId} value={cam.deviceId}>
+                              {cam.label || `Camera ${idx + 1}`}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </>
                   )}
                   <span className="rr-chip rr-chip-neutral self-center">No gallery upload</span>
                 </div>
