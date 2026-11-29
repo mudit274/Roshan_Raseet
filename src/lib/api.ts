@@ -12,19 +12,40 @@ import type {
 } from '../../shared/types';
 
 async function apiRequest<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers || {}),
-    },
-    ...init,
-  });
-  const data = (await res.json()) as T & { error?: string };
-  if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 25000);
+  try {
+    const res = await fetch(url, {
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(init?.headers || {}),
+      },
+      ...init,
+      signal: init?.signal ?? controller.signal,
+    });
+    const rawText = await res.text();
+    let data: (T & { error?: string }) | null = null;
+    try {
+      data = rawText ? (JSON.parse(rawText) as T & { error?: string }) : ({} as T & { error?: string });
+    } catch {
+      if (!res.ok) {
+        throw new Error(`Server timeout or invalid response (HTTP ${res.status}). Please retry.`);
+      }
+      throw new Error('Unexpected non-JSON response from server.');
+    }
+    if (!res.ok) {
+      throw new Error(data?.error || `Request failed (${res.status})`);
+    }
+    return data as T;
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error('Request timed out after 25s — please try again.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
   }
-  return data;
 }
 
 export interface HealthStatus {
@@ -79,7 +100,7 @@ export const api = {
       body: JSON.stringify({ phone, otp }),
     }),
 
-  bhashiniVoice: (audioBase64: string, sourceLanguage: string) =>
+  bhashiniVoice: (audioBase64: string, sourceLanguage: string, audioMimeType?: string) =>
     apiRequest<{
       ok: boolean;
       nativeTranscript: string;
@@ -87,7 +108,12 @@ export const api = {
       provider: 'bhashini_live' | 'gemini_fallback';
     }>('/api/bhashini-pipeline', {
       method: 'POST',
-      body: JSON.stringify({ mode: 'voice_complaint', audioBase64, sourceLanguage }),
+      body: JSON.stringify({
+        mode: 'voice_complaint',
+        audioBase64,
+        audioMimeType: audioMimeType || 'audio/wav',
+        sourceLanguage,
+      }),
     }),
 
   bhashiniIvrTts: (englishPrompt: string, targetLanguage: string) =>

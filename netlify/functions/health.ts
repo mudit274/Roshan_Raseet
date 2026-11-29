@@ -1,6 +1,6 @@
 import type { Handler } from '@netlify/functions';
 import { jsonResponse } from './_lib/supabaseAdmin';
-import { isGeminiConfigured } from './_lib/gemini';
+import { getActiveGeminiModelName, isGeminiConfigured } from './_lib/gemini';
 import { isBhashiniConfigured } from './_lib/bhashini';
 import { isTextBeeConfigured } from './_lib/smsGateway';
 
@@ -20,7 +20,7 @@ export const handler: Handler = async () => {
       textbee: isTextBeeConfigured(),
       jwt: jwtConfigured,
     },
-    geminiModel: process.env.GEMINI_MODEL || 'gemini-flash-latest',
+    geminiModel: getActiveGeminiModelName(),
     timestamp: new Date().toISOString(),
   });
 };

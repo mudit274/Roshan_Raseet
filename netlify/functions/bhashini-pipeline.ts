@@ -22,6 +22,7 @@ export const handler: Handler = async (event) => {
     const body = JSON.parse(event.body || '{}') as {
       mode?: 'voice_complaint' | 'text_translate' | 'ivr_tts';
       audioBase64?: string;
+      audioMimeType?: string;
       text?: string;
       englishPrompt?: string;
       sourceLanguage?: string;
@@ -70,9 +71,10 @@ export const handler: Handler = async (event) => {
 
     if (mode === 'voice_complaint') {
       if (!body.audioBase64) {
-        return jsonResponse(400, { error: 'audioBase64 (16kHz WAV) is required' });
+        return jsonResponse(400, { error: 'audioBase64 (WAV or compressed browser audio) is required' });
       }
-      if (isBhashiniConfigured()) {
+      const cleanMime = (body.audioMimeType || 'audio/wav').split(';')[0].trim() || 'audio/wav';
+      if (isBhashiniConfigured() && cleanMime === 'audio/wav') {
         try {
           const out = await runBhashiniAsrTranslate({
             audioBase64: body.audioBase64,
@@ -94,6 +96,7 @@ export const handler: Handler = async (event) => {
         const gem = await transcribeAudioComplaintWithGemini({
           audioBase64Wav: body.audioBase64,
           sourceLanguage: srcLang,
+          mimeType: cleanMime,
         });
         return jsonResponse(200, {
           ok: true,
@@ -131,22 +134,26 @@ export const handler: Handler = async (event) => {
     }
 
     if (isGeminiConfigured()) {
-      const supabase = getSupabaseAdmin();
-      const { data: poles } = await supabase.from('poles').select('*');
-      const wardPoles = ((poles ?? []) as Pole[]).filter(
-        (p) => !body.wardId || p.ward_id === body.wardId
-      );
-      const parsed = await extractLandmarkWithGemini({
-        complaintText: text,
-        wardPoles,
-      });
-      return jsonResponse(200, {
-        ok: true,
-        translatedText: parsed.translated_english,
-        extractedLandmark: parsed.extracted_landmark,
-        spokenPoleHint: parsed.spoken_pole_hint,
-        provider: 'gemini_fallback',
-      });
+      try {
+        const supabase = getSupabaseAdmin();
+        const { data: poles } = await supabase.from('poles').select('*');
+        const wardPoles = ((poles ?? []) as Pole[]).filter(
+          (p) => !body.wardId || p.ward_id === body.wardId
+        );
+        const parsed = await extractLandmarkWithGemini({
+          complaintText: text,
+          wardPoles,
+        });
+        return jsonResponse(200, {
+          ok: true,
+          translatedText: parsed.translated_english,
+          extractedLandmark: parsed.extracted_landmark,
+          spokenPoleHint: parsed.spoken_pole_hint,
+          provider: 'gemini_fallback',
+        });
+      } catch (err) {
+        console.warn('Gemini text translate fallback:', err);
+      }
     }
 
     return jsonResponse(200, {

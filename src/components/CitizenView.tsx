@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CitizenReceipt, Pole, SMSLog, WorkOrder } from '../../shared/types';
 import { api } from '../lib/api';
-import { blobTo16kWavBase64 } from '../lib/audioWav';
+import { blobToVoicePayload } from '../lib/audioWav';
 import { supabase, type RealtimeChangeNotice } from '../lib/supabaseClient';
 import { WardMap } from './WardMap';
 import { NightGrid } from './NightGrid';
@@ -127,9 +127,10 @@ export function CitizenView({ realtimeNotice }: CitizenViewProps) {
           return;
         }
         setTranscribing(true);
+        setFeedback({ type: 'ok', text: 'Transcribing your voice complaint...' });
         try {
-          const wavB64 = await blobTo16kWavBase64(blob);
-          const res = await api.bhashiniVoice(wavB64, language);
+          const { audioBase64, audioMimeType } = await blobToVoicePayload(blob);
+          const res = await api.bhashiniVoice(audioBase64, language, audioMimeType);
           setComplaintText(res.nativeTranscript || res.englishTranslation);
           setTranslatedPreview(res.englishTranslation);
           setNlpProviderPreview(res.provider);

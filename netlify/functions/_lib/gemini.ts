@@ -18,7 +18,29 @@ export interface GeminiLandmarkVerdict {
   spoken_pole_hint: string;
 }
 
-const DEFAULT_MODEL = (process.env.GEMINI_MODEL || 'gemini-flash-latest').trim();
+const ENV_GEMINI_MODEL = (process.env.GEMINI_MODEL || '').trim();
+const FAST_FALLBACK_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-2.5-flash-lite',
+  'gemini-2.5-flash',
+  'gemini-4-hydrogen',
+  'gemini-flash-latest',
+];
+
+export function getActiveGeminiModelName(): string {
+  if (ENV_GEMINI_MODEL && ENV_GEMINI_MODEL !== 'gemini-flash-latest') {
+    return ENV_GEMINI_MODEL;
+  }
+  return FAST_FALLBACK_MODELS[0];
+}
+
+function getCandidateModels(): string[] {
+  if (ENV_GEMINI_MODEL && ENV_GEMINI_MODEL !== 'gemini-flash-latest') {
+    return Array.from(new Set([ENV_GEMINI_MODEL, ...FAST_FALLBACK_MODELS]));
+  }
+  return FAST_FALLBACK_MODELS;
+}
 
 function getCleanGeminiKey(): string {
   const key = (process.env.GEMINI_API_KEY || '').trim();
@@ -30,48 +52,146 @@ export function isGeminiConfigured(): boolean {
   return Boolean(getCleanGeminiKey());
 }
 
+function buildModelPayload(
+  payload: Record<string, unknown>,
+  model: string,
+  includeLowLatencyTuning: boolean
+): Record<string, unknown> {
+  const baseGenConfig =
+    payload.generationConfig && typeof payload.generationConfig === 'object'
+      ? { ...(payload.generationConfig as Record<string, unknown>) }
+      : {};
+
+  if (!includeLowLatencyTuning) {
+    if (model.includes('3.5') || model.includes('4-')) {
+      delete baseGenConfig.temperature;
+    }
+    return { ...payload, generationConfig: baseGenConfig };
+  }
+
+  if (model.includes('3.5') || model.includes('4-')) {
+    delete baseGenConfig.temperature;
+  }
+
+  if (/gemini-2\.5|flash-latest/.test(model)) {
+    baseGenConfig.thinkingConfig = { thinkingBudget: 0 };
+  } else if (/gemini-3\.(1|5)/.test(model)) {
+    baseGenConfig.thinkingConfig = { thinkingLevel: 'minimal' };
+  } else if (/gemini-4/.test(model)) {
+    baseGenConfig.thinkingConfig = { thinkingLevel: 'low' };
+  }
+
+  return { ...payload, generationConfig: baseGenConfig };
+}
+
+function parseGeminiJsonCandidate<T>(data: {
+  candidates?: Array<{
+    content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+  }>;
+}): T {
+  const parts = data.candidates?.[0]?.content?.parts ?? [];
+  const rawText =
+    parts.find((p) => !p.thought && typeof p.text === 'string' && p.text.trim())?.text ??
+    parts.find((p) => typeof p.text === 'string' && p.text.trim())?.text;
+
+  if (!rawText) {
+    throw new Error('Gemini returned empty candidate text.');
+  }
+
+  const cleaned = rawText
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '');
+  return JSON.parse(cleaned) as T;
+}
+
+async function fetchGeminiWithTimeout(
+  url: string,
+  body: Record<string, unknown>,
+  timeoutMs: number
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function callGeminiJson<T>(payload: Record<string, unknown>): Promise<T> {
   const apiKey = getCleanGeminiKey();
   if (!apiKey) {
     throw new Error('GEMINI_API_KEY is not configured or still contains placeholder text.');
   }
 
-  const modelsToTry = Array.from(
-    new Set([DEFAULT_MODEL, 'gemini-2.5-flash', 'gemini-3.8-flash'])
-  );
-
+  const modelsToTry = getCandidateModels();
+  const overallDeadline = Date.now() + 19000;
   let lastError = 'Gemini request failed';
+
   for (const model of modelsToTry) {
+    const remainingMs = overallDeadline - Date.now();
+    if (remainingMs < 1500) {
+      lastError = 'Gemini latency budget exceeded (19s).';
+      break;
+    }
+
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       model
     )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
+    for (const includeTuning of [true, false]) {
+      const attemptRemainingMs = overallDeadline - Date.now();
+      if (attemptRemainingMs < 1500) break;
+      const timeoutMs = Math.min(8500, attemptRemainingMs);
 
-    if (res.status === 404) {
-      lastError = `Model ${model} not found (404)`;
-      continue;
-    }
+      let res: Response;
+      try {
+        res = await fetchGeminiWithTimeout(
+          url,
+          buildModelPayload(payload, model, includeTuning),
+          timeoutMs
+        );
+      } catch (err) {
+        const isAbort = err instanceof Error && err.name === 'AbortError';
+        lastError = isAbort
+          ? `Model ${model} timed out after ${timeoutMs}ms`
+          : err instanceof Error
+          ? err.message
+          : 'Gemini network error';
+        break;
+      }
 
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`Gemini HTTP ${res.status}: ${errText.slice(0, 220)}`);
-    }
+      if (res.status === 404 || res.status === 429 || res.status === 503) {
+        lastError = `Model ${model} returned HTTP ${res.status}`;
+        break;
+      }
 
-    const data = (await res.json()) as {
-      candidates?: Array<{
-        content?: { parts?: Array<{ text?: string }> };
-      }>;
-    };
-    const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!rawText) {
-      throw new Error('Gemini returned empty candidate text.');
+      if (!res.ok) {
+        const errText = await res.text();
+        if (
+          res.status === 400 &&
+          includeTuning &&
+          /thinking|temperature|Unknown name/i.test(errText)
+        ) {
+          lastError = `Retrying ${model} without optional tuning`;
+          continue;
+        }
+        throw new Error(`Gemini HTTP ${res.status}: ${errText.slice(0, 220)}`);
+      }
+
+      const data = (await res.json()) as {
+        candidates?: Array<{
+          content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+        }>;
+      };
+      return parseGeminiJsonCandidate<T>(data);
     }
-    return JSON.parse(rawText) as T;
   }
 
   throw new Error(lastError);
@@ -157,8 +277,10 @@ export interface GeminiAudioTranscript {
 export async function transcribeAudioComplaintWithGemini(params: {
   audioBase64Wav: string;
   sourceLanguage: string;
+  mimeType?: string;
 }): Promise<GeminiAudioTranscript> {
   const cleanB64 = params.audioBase64Wav.replace(/^data:audio\/[^;]+;base64,/, '');
+  const cleanMime = (params.mimeType || 'audio/wav').split(';')[0].trim() || 'audio/wav';
   const prompt = `Listen to this spoken Indian municipal streetlight complaint (hint language: ${params.sourceLanguage}).
 Return JSON with:
 1. native_transcript: accurate verbatim transcript of what was spoken (in Devanagari/regional script or Roman/English as spoken).
@@ -171,7 +293,7 @@ Return JSON with:
           { text: prompt },
           {
             inline_data: {
-              mime_type: 'audio/wav',
+              mime_type: cleanMime,
               data: cleanB64,
             },
           },

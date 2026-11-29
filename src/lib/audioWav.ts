@@ -3,13 +3,38 @@
  * 16kHz mono PCM16 WAV Base64 string (without data URI prefix), matching
  * Bhashini Dhruva ASR requirements cleanly with zero server-side FFmpeg.
  */
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timed out`)), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 export async function blobTo16kWavBase64(blob: Blob): Promise<string> {
   const arrayBuffer = await blob.arrayBuffer();
   const audioCtx = new AudioContext();
   try {
-    const decoded = await audioCtx.decodeAudioData(arrayBuffer);
+    const decoded = await withTimeout(
+      audioCtx.decodeAudioData(arrayBuffer.slice(0)),
+      3500,
+      'Audio decode'
+    );
     const targetRate = 16000;
-    const frameCount = Math.max(1, Math.ceil(decoded.duration * targetRate));
+    const rawDuration =
+      Number.isFinite(decoded.duration) && decoded.duration > 0
+        ? decoded.duration
+        : decoded.length / Math.max(1, decoded.sampleRate);
+    const clampedDuration = Math.min(20, Math.max(0.1, rawDuration));
+    const frameCount = Math.max(1, Math.ceil(clampedDuration * targetRate));
     const offline = new OfflineAudioContext(1, frameCount, targetRate);
 
     const source = offline.createBufferSource();
@@ -17,12 +42,28 @@ export async function blobTo16kWavBase64(blob: Blob): Promise<string> {
     source.connect(offline.destination);
     source.start(0);
 
-    const rendered = await offline.startRendering();
+    const rendered = await withTimeout(offline.startRendering(), 3500, 'Audio resample');
     const channelData = rendered.getChannelData(0);
     const wavBuffer = encodePcm16Wav(channelData, targetRate);
     return arrayBufferToBase64(wavBuffer);
   } finally {
-    await audioCtx.close();
+    void audioCtx.close().catch(() => {});
+  }
+}
+
+export async function blobToVoicePayload(
+  blob: Blob
+): Promise<{ audioBase64: string; audioMimeType: string }> {
+  const cleanMime = (blob.type || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+  try {
+    const wavBase64 = await blobTo16kWavBase64(blob);
+    return { audioBase64: wavBase64, audioMimeType: 'audio/wav' };
+  } catch {
+    const buf = await blob.arrayBuffer();
+    return {
+      audioBase64: arrayBufferToBase64(buf),
+      audioMimeType: cleanMime,
+    };
   }
 }
 
