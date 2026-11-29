@@ -3,6 +3,9 @@
   publish = "dist"
   functions = "netlify/functions"
 
+[build.environment]
+  SECRETS_SCAN_OMIT_KEYS = "GEMINI_MODEL,VITE_SUPABASE_URL,VITE_SUPABASE_ANON_KEY"
+
 [functions]
   node_bundler = "esbuild"
   included_files = ["shared/**"]
