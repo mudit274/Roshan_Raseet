@@ -1,13 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  Camera,
-  ShieldAlert,
-  ShieldCheck,
-  LogOut,
-  Wrench,
-  EyeOff,
-  Sparkles,
-} from 'lucide-react';
 import type {
   AuthSession,
   CaptureStage,
@@ -46,7 +37,6 @@ export function ContractorView({
   const [batches, setBatches] = useState<EscrowBatch[]>([]);
   const [selectedWo, setSelectedWo] = useState<WorkOrder | null>(null);
 
-  // Live Camera & Spoof Lab State
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
@@ -127,7 +117,7 @@ export function ContractorView({
       }
       setCameraActive(true);
     } catch {
-      setErrorMsg('Camera permission unavailable on this device. Use the Demo Frame Lab below.');
+      setErrorMsg('Camera permission unavailable on this device. Use Demo frames below.');
     }
   }
 
@@ -164,10 +154,8 @@ export function ContractorView({
       const targetPole = poles.find((p) => p.pole_id === selectedWo.pole_id);
       if (!targetPole) throw new Error('Pole metadata missing');
 
-      // 1. Get signed Supabase Storage upload URL + cryptographic capture nonce
       const uploadTicket = await api.getUploadUrl(selectedWo.wo_id);
 
-      // 2. Upload face-blurred JPEG directly to Supabase Storage (with server relay fallback if blocked)
       let fallbackImageBase64: string | undefined;
       if (supabase) {
         const { error: upErr } = await supabase.storage
@@ -182,12 +170,10 @@ export function ContractorView({
         fallbackImageBase64 = processed.previewDataUrl;
       }
 
-      // Apply optional GPS spoof offset (~1m = 0.000009 deg lat)
       const latOffset = gpsOffsetM * 0.000009;
       const dhashToSend =
         forceDuplicateDhash && proofs[0] ? proofs[0].image_dhash : processed.imageDhash;
 
-      // 3. Run <3s Gemini + Geofence + dHash + Velocity audit
       const res = await api.verifyRepair({
         woId: selectedWo.wo_id,
         imagePath: uploadTicket.imagePath,
@@ -223,48 +209,45 @@ export function ContractorView({
 
   if (!isContractor) {
     return (
-      <div className="mx-auto max-w-md rounded-2xl border border-stone-300 bg-white p-6 shadow-sm">
-        <div className="mb-4 flex items-center gap-2">
-          <Wrench className="h-5 w-5 text-brand-forest" />
-          <h2 className="text-lg font-bold text-brand-forest">Contractor Field Login</h2>
-        </div>
-        <form onSubmit={handleLogin} className="space-y-3">
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-stone-600">
-              Contractor Login Code
-            </label>
-            <input
-              type="text"
-              value={loginCode}
-              onChange={(e) => setLoginCode(e.target.value)}
-              className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-stone-600">PIN</label>
-            <input
-              type="password"
-              value={pin}
-              onChange={(e) => setPin(e.target.value)}
-              className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm"
-            />
-          </div>
-          {authError && <p className="text-xs font-medium text-rose-700">{authError}</p>}
-          <button
-            type="submit"
-            className="w-full rounded-xl bg-brand-forest py-2.5 text-sm font-bold text-white hover:opacity-90"
-          >
-            Sign In as Contractor
-          </button>
-        </form>
-        <div className="mt-4 rounded-xl bg-stone-50 p-3 text-xs text-stone-600">
-          <p className="font-semibold text-stone-800">Demo Accounts (Seeded in schema.sql):</p>
-          <p>
-            • <code>CON-01</code> / PIN <code>1111</code> — Surya Electricals (Patna Ward 12 AMC)
-          </p>
-          <p>
-            • <code>CON-02</code> / PIN <code>2222</code> — EESL Partner Unit (SLNP)
-          </p>
+      <div className="mx-auto max-w-[460px] pt-6">
+        <div className="rr-panel">
+          <form onSubmit={handleLogin} className="rr-panel-body space-y-4">
+            <div>
+              <h2 className="rr-h2">Contractor sign-in</h2>
+              <p className="rr-sub mt-1">Use the code and PIN issued with your work order.</p>
+            </div>
+            <div>
+              <label className="rr-label" htmlFor="con-code">
+                Login code
+              </label>
+              <input
+                id="con-code"
+                value={loginCode}
+                onChange={(e) => setLoginCode(e.target.value)}
+                className="rr-input font-mono"
+              />
+            </div>
+            <div>
+              <label className="rr-label" htmlFor="con-pin">
+                PIN
+              </label>
+              <input
+                id="con-pin"
+                type="password"
+                value={pin}
+                onChange={(e) => setPin(e.target.value)}
+                className="rr-input font-mono"
+              />
+            </div>
+            {authError && <p className="text-[0.8125rem] font-medium text-clay-700">{authError}</p>}
+            <button type="submit" className="rr-btn rr-btn-primary w-full">
+              Sign in
+            </button>
+            <div className="rr-quiet p-3 text-[0.8125rem] text-ink-soft">
+              <p className="mb-1.5 font-medium text-ink">Demo accounts</p>
+              <p className="rr-id">CON-01 / 1111 · CON-02 / 2222</p>
+            </div>
+          </form>
         </div>
       </div>
     );
@@ -276,309 +259,494 @@ export function ContractorView({
   const eligibleInr = workOrders
     .filter((w) => ['CLOSED_VERIFIED', 'PAYOUT_ELIGIBLE'].includes(w.status))
     .reduce((s, w) => s + w.payout_inr, 0);
+  const activePole = poles.find((p) => p.pole_id === selectedWo?.pole_id);
+
+  function statusChip(status: WorkOrder['status']) {
+    if (['CLOSED_VERIFIED', 'PAYOUT_ELIGIBLE'].includes(status)) {
+      return (
+        <span className="rr-chip rr-chip-lit flex-none">
+          <span className="rr-dot bg-moss-500" />
+          Verified
+        </span>
+      );
+    }
+    if (['REOPENED_ESCALATED', 'FRAUD_HOLD', 'BATCH_FROZEN_100PCT_AUDIT'].includes(status)) {
+      return (
+        <span className="rr-chip rr-chip-dark flex-none">
+          <span className="rr-dot bg-clay-500" />
+          {status}
+        </span>
+      );
+    }
+    if (['PENDING_CITIZEN_CONFIRM', 'JE_REVIEW_QUEUE', 'CONDITIONAL_ESCROW_BATCH'].includes(status)) {
+      return (
+        <span className="rr-chip rr-chip-pending flex-none">
+          <span className="rr-dot bg-lamp-500" />
+          {status}
+        </span>
+      );
+    }
+    return (
+      <span className="rr-chip rr-chip-neutral flex-none">
+        <span className="rr-dot bg-ink-faint" />
+        {status}
+      </span>
+    );
+  }
 
   return (
     <div className="space-y-5">
-      {/* Contractor Header Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-300 bg-white p-4 shadow-sm">
-        <div>
-          <h2 className="text-base font-bold text-brand-forest">{session.display_name}</h2>
-          <p className="flex items-center gap-1.5 text-xs text-stone-600">
-            <EyeOff className="h-3.5 w-3.5 text-emerald-700" />
-            DPDP Privacy Mode: Citizen phone numbers &amp; identities are stripped from this portal.
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <div className="rounded-xl bg-amber-50 px-3 py-1.5 text-xs">
-            <span className="text-stone-600">Held in Escrow:</span>{' '}
-            <strong className="text-amber-950">₹{heldInr.toLocaleString('en-IN')}</strong>
+      {/* Contractor Summary Bar */}
+      <div className="rr-panel">
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 p-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="grid h-10 w-10 place-items-center rounded-xl bg-ink font-mono text-sm font-semibold text-canvas">
+              {session.login_code.slice(-2)}
+            </div>
+            <div>
+              <p className="font-semibold leading-tight">{session.display_name}</p>
+              <p className="rr-id text-ink-soft">
+                {session.login_code} · Ward {session.assigned_ward}
+              </p>
+            </div>
+            <span className="rr-chip rr-chip-lit">
+              <svg
+                viewBox="0 0 20 20"
+                className="h-3 w-3"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <path d="M10 2.5 16 5v5c0 3.4-2.5 6.3-6 7.5-3.5-1.2-6-4.1-6-7.5V5z" />
+              </svg>
+              Citizen numbers hidden
+            </span>
           </div>
-          <div className="rounded-xl bg-emerald-50 px-3 py-1.5 text-xs">
-            <span className="text-stone-600">Cleared:</span>{' '}
-            <strong className="text-emerald-950">₹{eligibleInr.toLocaleString('en-IN')}</strong>
+
+          <div className="flex flex-wrap items-center gap-5">
+            <div>
+              <p className="text-2xs text-ink-soft">Held in escrow</p>
+              <p className="text-lg font-semibold tabular-nums">
+                ₹{heldInr.toLocaleString('en-IN')}
+              </p>
+            </div>
+            <div>
+              <p className="text-2xs text-ink-soft">Cleared</p>
+              <p className="text-lg font-semibold tabular-nums text-moss-600">
+                ₹{eligibleInr.toLocaleString('en-IN')}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void api.logoutStaff().then(() => onSessionChange(null))}
+              className="rr-btn rr-btn-sm"
+            >
+              Sign out
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => void api.logoutStaff().then(() => onSessionChange(null))}
-            className="inline-flex items-center gap-1 rounded-xl border border-stone-300 px-3 py-1.5 text-xs font-semibold hover:bg-stone-100"
-          >
-            <LogOut className="h-3.5 w-3.5" /> Logout
-          </button>
         </div>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-12">
-        {/* Work Order Queue */}
-        <div className="space-y-3 lg:col-span-5">
-          <h3 className="text-sm font-bold text-brand-forest">
-            Assigned Work Orders ({workOrders.length})
-          </h3>
-          {workOrders.length === 0 ? (
-            <div className="rounded-2xl border border-stone-300 bg-white p-5 text-xs text-stone-500">
-              No complaints assigned yet. Submit a complaint in the Citizen tab and watch it appear
-              here live!
+      <div className="grid gap-5 lg:grid-cols-12">
+        {/* Left Pane: Work Orders & Escrow Batches */}
+        <div className="space-y-5 lg:col-span-5">
+          <div className="rr-panel">
+            <div className="rr-panel-head">
+              <h2 className="rr-h3">Assigned work orders</h2>
+              <span className="rr-chip rr-chip-neutral">{workOrders.length} total</span>
             </div>
-          ) : (
-            workOrders.map((wo) => {
-              const pole = poles.find((p) => p.pole_id === wo.pole_id);
-              const active = selectedWo?.wo_id === wo.wo_id;
-              return (
-                <button
-                  key={wo.wo_id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedWo(wo);
-                    setAuditResult(null);
-                  }}
-                  className={`w-full rounded-2xl border p-4 text-left transition ${
-                    active
-                      ? 'border-brand-forest bg-emerald-50/60 ring-2 ring-brand-forest/20'
-                      : 'border-stone-300 bg-white hover:bg-stone-50'
-                  }`}
-                >
-                  <div className="mb-1 flex items-center justify-between">
-                    <span className="font-mono text-sm font-bold text-brand-forest">
-                      {wo.wo_id} · {pole?.stencil_code}
-                    </span>
-                    <span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-[11px] font-semibold text-stone-800">
-                      {wo.status}
-                    </span>
-                  </div>
-                  <p className="text-xs text-stone-700">
-                    {pole?.landmark_names[0]} ({pole?.ward_name})
-                  </p>
-                  <p className="mt-1 text-[11px] text-stone-500">
-                    Bundled Receipts: <strong>{wo.complaint_count}</strong> · Payout: ₹
-                    {wo.payout_inr} · Mode: {pole?.contract_mode}
-                  </p>
-                </button>
-              );
-            })
-          )}
 
-          {batches.length > 0 && (
-            <div className="rounded-2xl border border-stone-300 bg-white p-4">
-              <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-stone-600">
-                14-Day Silent Escrow Batches (LQAS)
-              </h4>
-              {batches.map((b) => (
-                <div key={b.batch_id} className="mb-1.5 rounded-lg bg-stone-50 p-2 text-xs">
-                  <div className="flex justify-between font-semibold">
-                    <span>{b.batch_id}</span>
-                    <span>{b.status}</span>
-                  </div>
-                  <p className="text-[11px] text-stone-600">
-                    ₹{b.total_inr} · {b.ticket_count} tickets · Spot Audit: {b.sample_checked}/
-                    {b.sample_required} (Failed: {b.sample_failed})
-                  </p>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Live Camera Capture & AI Audit Upload */}
-        <div className="rounded-2xl border border-stone-300 bg-white p-5 shadow-sm lg:col-span-7">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-base font-bold text-brand-forest">
-              Live Repair Proof Capture (Gallery Disabled)
-            </h3>
-            <div className="flex items-center gap-2 text-xs">
-              <label className="font-semibold text-stone-600">Stage:</label>
-              <select
-                value={captureStage}
-                onChange={(e) => setCaptureStage(e.target.value as CaptureStage)}
-                className="rounded-lg border border-stone-300 px-2 py-1 text-xs"
-              >
-                <option value="NIGHT_PROOF">Night Lit Closure Proof</option>
-                <option value="DAY_REPAIR">Daytime Repair Log (Pause SLA)</option>
-              </select>
-            </div>
+            {workOrders.length === 0 ? (
+              <div className="p-5 text-sm text-ink-soft">
+                No complaints assigned yet. File a complaint in Citizen mode to see it appear live.
+              </div>
+            ) : (
+              <div className="rr-scroll max-h-[420px] divide-y divide-rule overflow-y-auto">
+                {workOrders.map((wo) => {
+                  const pole = poles.find((p) => p.pole_id === wo.pole_id);
+                  const active = selectedWo?.wo_id === wo.wo_id;
+                  return (
+                    <button
+                      key={wo.wo_id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedWo(wo);
+                        setAuditResult(null);
+                      }}
+                      className={`block w-full px-5 py-3.5 text-left hover:bg-lamp-50/60 ${
+                        active ? 'bg-lamp-50/60' : ''
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <p className="rr-id font-semibold">{wo.wo_id}</p>
+                          <p className="mt-0.5 text-sm text-ink-soft">
+                            {pole?.landmark_names[0] || pole?.ward_name} · stencil{' '}
+                            <span className="rr-id">{pole?.stencil_code}</span>
+                          </p>
+                        </div>
+                        {statusChip(wo.status)}
+                      </div>
+                      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-2xs text-ink-soft">
+                        <span>{wo.complaint_count} grouped receipts</span>
+                        <span className="rr-id">₹{wo.payout_inr}</span>
+                        <span className="rr-id">{pole?.contract_mode}</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
-          {!selectedWo ? (
-            <p className="text-xs text-stone-500">Select a Work Order on the left.</p>
-          ) : (
-            <div className="space-y-4">
-              <div className="flex flex-wrap gap-2">
-                {!cameraActive ? (
-                  <button
-                    type="button"
-                    onClick={() => void startLiveCamera()}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-brand-forest px-4 py-2 text-xs font-bold text-white hover:opacity-90"
-                  >
-                    <Camera className="h-4 w-4" /> Open Live In-App Camera
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => void snapLiveCamera()}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-brand-amber px-4 py-2 text-xs font-bold text-stone-950"
-                  >
-                    <Camera className="h-4 w-4" /> Capture &amp; Blur Faces Now
-                  </button>
-                )}
-              </div>
-
-              {cameraActive && (
-                <video
-                  ref={videoRef}
-                  autoPlay
-                  playsInline
-                  muted
-                  className="max-h-64 w-full rounded-xl bg-black object-cover"
-                />
-              )}
-
-              {/* Build Day Spoof & Scenario Lab */}
-              <div className="rounded-xl border border-dashed border-stone-300 bg-stone-50 p-3">
-                <p className="mb-2 text-xs font-bold text-stone-700">
-                  Stage Demo Test Frames (Runs identical MediaPipe Blur → dHash → Storage → Gemini
-                  AI):
+          <div className="rr-panel">
+            <div className="rr-panel-head">
+              <div>
+                <h2 className="rr-h3">Escrow batches</h2>
+                <p className="rr-sub mt-0.5">
+                  Silent tickets release after 14 days if the 15% LQAS audit passes.
                 </p>
-                <div className="mb-2.5 flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => void generateScenarioFrame('VALID_NIGHT')}
-                    className="rounded-lg bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-950 hover:bg-emerald-200"
-                  >
-                    Valid Night Lit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void generateScenarioFrame('DAYTIME_SPOOF')}
-                    className="rounded-lg bg-rose-100 px-2.5 py-1 text-xs font-semibold text-rose-950 hover:bg-rose-200"
-                  >
-                    Daytime Spoof
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void generateScenarioFrame('FOLIAGE_OCCLUDED')}
-                    className="rounded-lg bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-950 hover:bg-amber-200"
-                  >
-                    Foliage Borderline
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void generateScenarioFrame('DARK_UNLIT')}
-                    className="rounded-lg bg-stone-200 px-2.5 py-1 text-xs font-semibold text-stone-900 hover:bg-stone-300"
-                  >
-                    Dark Unlit Pole
-                  </button>
-                </div>
-
-                <div className="flex flex-wrap gap-3 text-[11px] text-stone-700">
-                  <label className="flex items-center gap-1">
-                    <input
-                      type="checkbox"
-                      checked={gpsOffsetM > 0}
-                      onChange={(e) => setGpsOffsetM(e.target.checked ? 95 : 0)}
-                    />
-                    Spoof GPS +95m away
-                  </label>
-                  <label className="flex items-center gap-1">
-                    <input
-                      type="checkbox"
-                      checked={forceDuplicateDhash}
-                      onChange={(e) => setForceDuplicateDhash(e.target.checked)}
-                    />
-                    Reuse old dHash
-                  </label>
-                  <label className="flex items-center gap-1">
-                    <input
-                      type="checkbox"
-                      checked={forceScreenReplay}
-                      onChange={(e) => setForceScreenReplay(e.target.checked)}
-                    />
-                    Screen replay
-                  </label>
-                  <label className="flex items-center gap-1">
-                    <input
-                      type="checkbox"
-                      checked={forceFoliage}
-                      onChange={(e) => setForceFoliage(e.target.checked)}
-                    />
-                    Foliage occlusion
-                  </label>
-                  <label className="flex items-center gap-1">
-                    <input
-                      type="checkbox"
-                      checked={forceVelocity}
-                      onChange={(e) => setForceVelocity(e.target.checked)}
-                    />
-                    Velocity &gt;140 km/h
-                  </label>
-                </div>
               </div>
-
-              {processed && (
-                <div className="grid gap-3 rounded-xl border border-stone-200 p-3 sm:grid-cols-2">
-                  <img
-                    src={processed.previewDataUrl}
-                    alt="Face-blurred capture preview"
-                    className="h-44 w-full rounded-lg object-cover"
-                  />
-                  <div className="flex flex-col justify-between text-xs">
-                    <div className="space-y-1 text-stone-700">
-                      <p className="font-bold text-brand-forest">Pre-Upload Edge Telemetry</p>
-                      <p>
-                        Faces Blurred (MediaPipe): <strong>{processed.facesBlurredCount}</strong>
-                      </p>
-                      <p>
-                        64-bit dHash: <code>{processed.imageDhash}</code>
-                      </p>
-                      <p>
-                        Mean Luminance: <strong>{processed.photometric.meanLuminance}</strong> | Sky
-                        Score: <strong>{processed.photometric.skyDaytimeScore}</strong>
+            </div>
+            <div className="rr-panel-body space-y-3.5">
+              {batches.length === 0 ? (
+                <p className="text-sm text-ink-soft">No 14-day silent batches created yet.</p>
+              ) : (
+                batches.map((b) => {
+                  const isFrozen = b.status === 'FROZEN_100PCT_AUDIT';
+                  const pct = b.status === 'RELEASED' ? 100 : Math.min(100, Math.round((b.sample_checked / Math.max(1, b.sample_required)) * 100) || 40);
+                  return (
+                    <div key={b.batch_id} className="rr-quiet p-3.5">
+                      <div className="flex items-center justify-between gap-3">
+                        <p className="rr-id font-semibold">{b.batch_id}</p>
+                        <p className="font-semibold tabular-nums">
+                          ₹{b.total_inr.toLocaleString('en-IN')}
+                        </p>
+                      </div>
+                      <div className="rr-meter mt-2.5">
+                        <i
+                          className={isFrozen ? 'bg-clay-500' : 'bg-lamp-400'}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                      <p className={`mt-2 text-2xs ${isFrozen ? 'text-clay-700' : 'text-ink-soft'}`}>
+                        {b.status} · {b.ticket_count} work orders · Spot audit {b.sample_checked}/
+                        {b.sample_required} (failed {b.sample_failed})
                       </p>
                     </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Right Pane: Proof Capture & AI Audit */}
+        <div className="space-y-5 lg:col-span-7">
+          <div className="rr-panel">
+            <div className="rr-panel-head">
+              <div>
+                <h2 className="rr-h3">Proof capture</h2>
+                <p className="rr-sub mt-0.5">Camera only. Gallery uploads are not accepted.</p>
+              </div>
+              <div className="rr-tabs">
+                <button
+                  type="button"
+                  className="rr-tab"
+                  data-active={captureStage === 'NIGHT_PROOF'}
+                  onClick={() => setCaptureStage('NIGHT_PROOF')}
+                >
+                  Night proof
+                </button>
+                <button
+                  type="button"
+                  className="rr-tab"
+                  data-active={captureStage === 'DAY_REPAIR'}
+                  onClick={() => setCaptureStage('DAY_REPAIR')}
+                >
+                  Day repair
+                  <span className="font-normal text-ink-faint">pauses SLA</span>
+                </button>
+              </div>
+            </div>
+
+            {!selectedWo ? (
+              <div className="rr-panel-body text-sm text-ink-soft">
+                Select a work order from the left list to submit proof.
+              </div>
+            ) : (
+              <div className="rr-panel-body space-y-4">
+                {/* Viewfinder / Blurred Preview */}
+                <div className="rr-night rr-grain relative aspect-[16/9] overflow-hidden">
+                  {cameraActive ? (
+                    <video
+                      ref={videoRef}
+                      autoPlay
+                      playsInline
+                      muted
+                      className="h-full w-full object-cover"
+                    />
+                  ) : processed ? (
+                    <img
+                      src={processed.previewDataUrl}
+                      alt="Face-blurred capture preview"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <svg
+                      viewBox="0 0 640 360"
+                      className="h-full w-full"
+                      role="img"
+                      aria-label="Calibration viewfinder waiting for live capture"
+                    >
+                      <defs>
+                        <radialGradient id="cHalo" cx="50%" cy="50%">
+                          <stop offset="0" stopColor="#FFE6B0" stopOpacity=".95" />
+                          <stop offset="35%" stopColor="#E2BB6D" stopOpacity=".40" />
+                          <stop offset="100%" stopColor="#E2BB6D" stopOpacity="0" />
+                        </radialGradient>
+                        <linearGradient id="cBeam" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0" stopColor="#FFD98A" stopOpacity=".40" />
+                          <stop offset="1" stopColor="#FFD98A" stopOpacity="0" />
+                        </linearGradient>
+                        <linearGradient id="cSky" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0" stopColor="#121A18" />
+                          <stop offset="1" stopColor="#28332C" />
+                        </linearGradient>
+                      </defs>
+                      <rect width="640" height="360" fill="url(#cSky)" />
+                      <rect x="0" y="258" width="640" height="102" fill="#1A2420" />
+                      <path d="M258 72 L196 258 L364 258 Z" fill="url(#cBeam)" />
+                      <ellipse cx="282" cy="262" rx="112" ry="22" fill="url(#cHalo)" />
+                      <path
+                        d="M248 258 V86 q0-10 10-10 h26"
+                        stroke="#6E7D73"
+                        strokeWidth="6"
+                        fill="none"
+                        strokeLinecap="round"
+                      />
+                      <rect x="276" y="70" width="34" height="9" rx="4.5" fill="#8C9A90" />
+                      <circle cx="293" cy="82" r="13" fill="url(#cHalo)" />
+                      <circle cx="293" cy="80" r="5" fill="#FFF3D6" />
+                      <rect x="212" y="188" width="74" height="19" rx="2.5" fill="#E8E6D8" />
+                      <text
+                        x="249"
+                        y="202"
+                        textAnchor="middle"
+                        fontSize="12"
+                        fontFamily="IBM Plex Mono, monospace"
+                        fill="#2E3A33"
+                      >
+                        {activePole?.stencil_code || 'P-14'}
+                      </text>
+                    </svg>
+                  )}
+
+                  <div className="absolute inset-x-0 bottom-0 flex items-center gap-2 bg-black/45 px-3 py-1.5 font-mono text-2xs text-white/85">
+                    <span className="rr-dot bg-clay-300 animate-breathe" />
+                    {cameraActive
+                      ? 'LIVE CAMERA STREAM'
+                      : processed
+                      ? `CAPTURED · ${processed.facesBlurredCount} FACES BLURRED`
+                      : `READY FOR ${selectedWo.wo_id}`}{' '}
+                    · {activePole?.lat.toFixed(4)}N {activePole?.lon.toFixed(4)}E
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {!cameraActive ? (
+                    <button
+                      type="button"
+                      onClick={() => void startLiveCamera()}
+                      className="rr-btn rr-btn-sm"
+                    >
+                      Open camera
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void snapLiveCamera()}
+                      className="rr-btn rr-btn-sm rr-btn-ink"
+                    >
+                      Capture and blur faces
+                    </button>
+                  )}
+                  <span className="rr-chip rr-chip-neutral self-center">No gallery upload</span>
+                </div>
+
+                {/* Demo Frames & Spoof Lab */}
+                <div className="rr-quiet p-3.5">
+                  <p className="mb-2.5 text-[0.8125rem] font-medium">Demo frames</p>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void generateScenarioFrame('VALID_NIGHT')}
+                      className="rr-btn rr-btn-sm"
+                    >
+                      Valid night lit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void generateScenarioFrame('DAYTIME_SPOOF')}
+                      className="rr-btn rr-btn-sm"
+                    >
+                      Daytime spoof
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void generateScenarioFrame('FOLIAGE_OCCLUDED')}
+                      className="rr-btn rr-btn-sm"
+                    >
+                      Foliage borderline
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void generateScenarioFrame('DARK_UNLIT')}
+                      className="rr-btn rr-btn-sm"
+                    >
+                      Dark unlit pole
+                    </button>
+                  </div>
+
+                  <p className="mb-2.5 mt-4 text-[0.8125rem] font-medium">Spoof lab</p>
+                  <div className="grid gap-x-5 gap-y-2 sm:grid-cols-2">
+                    <label className="flex min-h-[32px] items-center gap-2.5 text-[0.8125rem]">
+                      <input
+                        type="checkbox"
+                        checked={gpsOffsetM > 0}
+                        onChange={(e) => setGpsOffsetM(e.target.checked ? 95 : 0)}
+                        className="h-4 w-4 rounded border-ruleink accent-lamp-500"
+                      />
+                      GPS off by +95 m
+                    </label>
+                    <label className="flex min-h-[32px] items-center gap-2.5 text-[0.8125rem]">
+                      <input
+                        type="checkbox"
+                        checked={forceDuplicateDhash}
+                        onChange={(e) => setForceDuplicateDhash(e.target.checked)}
+                        className="h-4 w-4 rounded border-ruleink accent-lamp-500"
+                      />
+                      Reuse an old dHash
+                    </label>
+                    <label className="flex min-h-[32px] items-center gap-2.5 text-[0.8125rem]">
+                      <input
+                        type="checkbox"
+                        checked={forceScreenReplay}
+                        onChange={(e) => setForceScreenReplay(e.target.checked)}
+                        className="h-4 w-4 rounded border-ruleink accent-lamp-500"
+                      />
+                      Screen replay
+                    </label>
+                    <label className="flex min-h-[32px] items-center gap-2.5 text-[0.8125rem]">
+                      <input
+                        type="checkbox"
+                        checked={forceFoliage}
+                        onChange={(e) => setForceFoliage(e.target.checked)}
+                        className="h-4 w-4 rounded border-ruleink accent-lamp-500"
+                      />
+                      Foliage occlusion
+                    </label>
+                    <label className="flex min-h-[32px] items-center gap-2.5 text-[0.8125rem]">
+                      <input
+                        type="checkbox"
+                        checked={forceVelocity}
+                        onChange={(e) => setForceVelocity(e.target.checked)}
+                        className="h-4 w-4 rounded border-ruleink accent-lamp-500"
+                      />
+                      Velocity over 140 km/h
+                    </label>
+                  </div>
+                </div>
+
+                {processed && (
+                  <>
+                    <dl className="grid grid-cols-2 gap-x-5 gap-y-2 rounded-xl border border-rule bg-paper p-3.5 text-[0.8125rem] sm:grid-cols-4">
+                      <div>
+                        <dt className="text-2xs text-ink-soft">Faces blurred</dt>
+                        <dd className="rr-id font-semibold">{processed.facesBlurredCount}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-2xs text-ink-soft">Image dHash</dt>
+                        <dd className="rr-id font-semibold">{processed.imageDhash.slice(0, 8)}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-2xs text-ink-soft">Mean luminance</dt>
+                        <dd className="rr-id font-semibold">
+                          {processed.photometric.meanLuminance}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-2xs text-ink-soft">Daytime score</dt>
+                        <dd className="rr-id font-semibold">
+                          {processed.photometric.skyDaytimeScore}
+                        </dd>
+                      </div>
+                    </dl>
+
                     <button
                       type="button"
                       disabled={submitting}
                       onClick={() => void handleSubmitProof()}
-                      className="mt-3 inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand-amber px-4 py-2.5 text-xs font-bold text-stone-950 hover:brightness-95 disabled:opacity-50"
+                      className="rr-btn rr-btn-primary w-full"
                     >
-                      <Sparkles className="h-4 w-4" />
                       {submitting
-                        ? 'Uploading & Running Gemini Audit...'
-                        : `Upload & Audit ${selectedWo.wo_id}`}
+                        ? 'Uploading and running Gemini audit...'
+                        : `Upload and audit (${selectedWo.wo_id})`}
                     </button>
-                  </div>
-                </div>
-              )}
+                  </>
+                )}
 
-              {errorMsg && (
-                <div className="rounded-xl bg-rose-50 p-3 text-xs font-medium text-rose-900">
-                  {errorMsg}
-                </div>
-              )}
-
-              {auditResult && (
-                <div
-                  className={`rounded-xl p-4 text-xs ${
-                    auditResult.decision === 'PASS'
-                      ? 'bg-emerald-50 text-emerald-950'
-                      : auditResult.decision === 'JE_REVIEW'
-                      ? 'bg-amber-50 text-amber-950'
-                      : 'bg-rose-50 text-rose-950'
-                  }`}
-                >
-                  <div className="mb-1 flex items-center gap-2 font-bold">
-                    {auditResult.decision === 'PASS' ? (
-                      <ShieldCheck className="h-4 w-4" />
-                    ) : (
-                      <ShieldAlert className="h-4 w-4" />
-                    )}
-                    <span>
-                      Decision: {auditResult.decision} · Score:{' '}
-                      {Math.round(auditResult.aiScore * 100)}% ({auditResult.aiProvider})
-                    </span>
+                {errorMsg && (
+                  <div className="rounded-xl border border-clay-500/30 bg-[#f8edea] p-3.5 text-sm text-clay-700">
+                    {errorMsg}
                   </div>
-                  <p>{auditResult.summary}</p>
-                </div>
-              )}
-            </div>
-          )}
+                )}
+
+                {auditResult && (
+                  <div
+                    className={`rounded-2xl border p-4 ${
+                      auditResult.decision === 'PASS'
+                        ? 'border-moss-100 bg-moss-50 text-moss-700'
+                        : auditResult.decision === 'JE_REVIEW'
+                        ? 'border-lamp-100 bg-lamp-50 text-lamp-700'
+                        : 'border-clay-500/30 bg-[#f8edea] text-clay-700'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <p className="font-semibold">
+                          {auditResult.decision === 'PASS'
+                            ? 'Pass — proof accepted'
+                            : auditResult.decision === 'JE_REVIEW'
+                            ? 'Borderline — routed to Junior Engineer'
+                            : 'Rejected — held for audit'}
+                        </p>
+                        <p className="rr-id opacity-80">
+                          score {auditResult.aiScore.toFixed(2)} · {auditResult.aiProvider}
+                        </p>
+                      </div>
+                      <span
+                        className={`rr-chip ${
+                          auditResult.decision === 'PASS'
+                            ? 'rr-chip-lit'
+                            : auditResult.decision === 'JE_REVIEW'
+                            ? 'rr-chip-pending'
+                            : 'rr-chip-dark'
+                        }`}
+                      >
+                        {auditResult.decision === 'PASS'
+                          ? 'Sent to citizen for confirmation'
+                          : auditResult.decision}
+                      </span>
+                    </div>
+                    <p className="mt-3 border-t border-current/15 pt-3 text-[0.8125rem] leading-relaxed">
+                      {auditResult.summary}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

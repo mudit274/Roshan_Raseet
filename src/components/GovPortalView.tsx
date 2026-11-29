@@ -1,14 +1,4 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  Database,
-  Shield,
-  LogOut,
-  Clock,
-  Check,
-  X,
-  Download,
-  RefreshCw,
-} from 'lucide-react';
 import type {
   AuditEvent,
   AuthSession,
@@ -53,12 +43,13 @@ export function GovPortalView({
   const [pin, setPin] = useState('3333');
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const [subTab, setSubTab] = useState<'OPS' | 'QUEUES' | 'DB' | 'METRICS'>('DB');
+  const [subTab, setSubTab] = useState<'DB' | 'OPS' | 'QUEUES' | 'METRICS'>('DB');
   const [selectedTable, setSelectedTable] = useState<TableName>('work_orders');
   const [searchFilter, setSearchFilter] = useState('');
   const [tables, setTables] = useState<GovTables | null>(null);
   const [flashedIds, setFlashedIds] = useState<Record<string, number>>({});
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
+  const [activeSimDay, setActiveSimDay] = useState<0 | 4 | 7 | 14>(0);
 
   const isGov = session?.role === 'JE' || session?.role === 'COMMISSIONER';
 
@@ -108,6 +99,7 @@ export function GovPortalView({
 
   async function runTimeAdvance(targetDay: 4 | 7 | 14) {
     setBusyMsg(null);
+    setActiveSimDay(targetDay);
     try {
       const res = await api.simAdvanceTime(targetDay);
       setBusyMsg(
@@ -139,50 +131,45 @@ export function GovPortalView({
 
   if (!isGov) {
     return (
-      <div className="mx-auto max-w-md rounded-2xl border border-stone-300 bg-white p-6 shadow-sm">
-        <div className="mb-4 flex items-center gap-2">
-          <Shield className="h-5 w-5 text-brand-forest" />
-          <h2 className="text-lg font-bold text-brand-forest">
-            Gov Employee &amp; Live Database Login
-          </h2>
-        </div>
-        <form onSubmit={handleLogin} className="space-y-3">
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-stone-600">
-              Official Login Code
-            </label>
-            <input
-              type="text"
-              value={loginCode}
-              onChange={(e) => setLoginCode(e.target.value)}
-              className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-stone-600">PIN</label>
-            <input
-              type="password"
-              value={pin}
-              onChange={(e) => setPin(e.target.value)}
-              className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm"
-            />
-          </div>
-          {authError && <p className="text-xs font-medium text-rose-700">{authError}</p>}
-          <button
-            type="submit"
-            className="w-full rounded-xl bg-brand-forest py-2.5 text-sm font-bold text-white hover:opacity-90"
-          >
-            Sign In to Municipal Console
-          </button>
-        </form>
-        <div className="mt-4 rounded-xl bg-stone-50 p-3 text-xs text-stone-600">
-          <p className="font-semibold text-stone-800">Demo Gov Credentials:</p>
-          <p>
-            • <code>JE-PAT-12</code> / PIN <code>3333</code> — Ward Junior Engineer
-          </p>
-          <p>
-            • <code>COMM-PAT</code> / PIN <code>4444</code> — Municipal Commissioner
-          </p>
+      <div className="mx-auto max-w-[460px] pt-6">
+        <div className="rr-panel">
+          <form onSubmit={handleLogin} className="rr-panel-body space-y-4">
+            <div>
+              <h2 className="rr-h2">Official sign-in</h2>
+              <p className="rr-sub mt-1">Junior Engineer and Commissioner accounts.</p>
+            </div>
+            <div>
+              <label className="rr-label" htmlFor="gov-code">
+                Login code
+              </label>
+              <input
+                id="gov-code"
+                value={loginCode}
+                onChange={(e) => setLoginCode(e.target.value)}
+                className="rr-input font-mono"
+              />
+            </div>
+            <div>
+              <label className="rr-label" htmlFor="gov-pin">
+                PIN
+              </label>
+              <input
+                id="gov-pin"
+                type="password"
+                value={pin}
+                onChange={(e) => setPin(e.target.value)}
+                className="rr-input font-mono"
+              />
+            </div>
+            {authError && <p className="text-[0.8125rem] font-medium text-clay-700">{authError}</p>}
+            <button type="submit" className="rr-btn rr-btn-primary w-full">
+              Sign in
+            </button>
+            <div className="rr-quiet p-3 text-[0.8125rem] text-ink-soft">
+              <p className="mb-1.5 font-medium text-ink">Demo accounts</p>
+              <p className="rr-id">JE-PAT-12 / 3333 · COMM-PAT / 4444</p>
+            </div>
+          </form>
         </div>
       </div>
     );
@@ -202,11 +189,13 @@ export function GovPortalView({
   const verifiedClosed = workOrders.filter((w) =>
     ['CLOSED_VERIFIED', 'PAYOUT_ELIGIBLE'].includes(w.status)
   ).length;
+  const verifiedPct = totalOrders ? Math.round((verifiedClosed / totalOrders) * 100) : 0;
   const blockedFraudInr = workOrders
     .filter((w) =>
       ['FRAUD_HOLD', 'REOPENED_ESCALATED', 'BATCH_FROZEN_100PCT_AUDIT'].includes(w.status)
     )
     .reduce((sum, w) => sum + w.payout_inr, 0);
+  const facesBlurredTotal = proofs.reduce((s, p) => s + p.faces_blurred_count, 0);
 
   const currentRows = ((tables?.[selectedTable] ?? []) as Array<Record<string, unknown>>).filter(
     (row) =>
@@ -214,121 +203,137 @@ export function GovPortalView({
       JSON.stringify(row).toLowerCase().includes(searchFilter.toLowerCase())
   );
 
+  // Trend points ending at current live verifiedPct
+  const trendY = (pct: number) => 140 - (Math.min(100, Math.max(0, pct)) / 100) * 110;
+  const liveEndY = trendY(verifiedPct);
+
   return (
     <div className="space-y-5">
-      {/* Header & Sub-Navigation */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-300 bg-white p-4 shadow-sm">
-        <div>
-          <h2 className="text-base font-bold text-brand-forest">
-            {session.display_name} ({session.role})
-          </h2>
-          <p className="text-xs text-stone-600">
-            Full Municipal Access · Live Supabase Realtime Sync Enabled
-          </p>
+      {/* Official Header Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="grid h-10 w-10 place-items-center rounded-xl bg-ink font-mono text-xs font-semibold text-canvas">
+            {session.role === 'COMMISSIONER' ? 'MC' : 'JE'}
+          </div>
+          <div>
+            <p className="font-semibold leading-tight">{session.display_name}</p>
+            <p className="rr-id text-ink-soft">
+              {session.login_code} · {session.role}
+            </p>
+          </div>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {(
-            [
-              ['DB', 'Live Database'],
-              ['OPS', 'GIS Map & Proofs'],
-              ['QUEUES', `JE & LQAS (${jeReviewOrders.length + reopenedOrders.length})`],
-              ['METRICS', 'Commissioner KPIs'],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setSubTab(id)}
-              className={`rounded-xl px-3 py-1.5 text-xs font-semibold ${
-                subTab === id
-                  ? 'bg-brand-forest text-white'
-                  : 'border border-stone-300 bg-white text-stone-700 hover:bg-stone-50'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-          <button
-            type="button"
-            onClick={() => void loadSnapshot()}
-            className="rounded-xl border border-stone-300 p-1.5 hover:bg-stone-100"
-            title="Force Refresh"
-          >
-            <RefreshCw className="h-4 w-4" />
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={() => void loadSnapshot()} className="rr-btn rr-btn-sm">
+            Refresh
           </button>
           <button
             type="button"
             onClick={() => void api.logoutStaff().then(() => onSessionChange(null))}
-            className="inline-flex items-center gap-1 rounded-xl border border-stone-300 px-3 py-1.5 text-xs font-semibold hover:bg-stone-100"
+            className="rr-btn rr-btn-sm"
           >
-            <LogOut className="h-3.5 w-3.5" /> Logout
+            Sign out
           </button>
         </div>
       </div>
 
+      {/* Sub-navigation Tabs */}
+      <div className="rr-tabs" role="tablist" aria-label="Government views">
+        <button
+          type="button"
+          className="rr-tab"
+          role="tab"
+          aria-selected={subTab === 'DB'}
+          onClick={() => setSubTab('DB')}
+        >
+          Live database
+        </button>
+        <button
+          type="button"
+          className="rr-tab"
+          role="tab"
+          aria-selected={subTab === 'OPS'}
+          onClick={() => setSubTab('OPS')}
+        >
+          Map and proofs
+        </button>
+        <button
+          type="button"
+          className="rr-tab"
+          role="tab"
+          aria-selected={subTab === 'QUEUES'}
+          onClick={() => setSubTab('QUEUES')}
+        >
+          Review queues ({jeReviewOrders.length + reopenedOrders.length})
+        </button>
+        <button
+          type="button"
+          className="rr-tab"
+          role="tab"
+          aria-selected={subTab === 'METRICS'}
+          onClick={() => setSubTab('METRICS')}
+        >
+          Commissioner
+        </button>
+      </div>
+
       {busyMsg && (
-        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-950">
+        <div className="rounded-xl border border-lamp-300 bg-lamp-50 px-4 py-2.5 text-sm text-lamp-700">
           {busyMsg}
         </div>
       )}
 
-      {/* TAB 1: LIVE DATABASE EXPLORER */}
+      {/* Sub-tab 1 — Live Database Explorer */}
       {subTab === 'DB' && (
-        <div className="rounded-2xl border border-stone-300 bg-white p-5 shadow-sm">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <Database className="h-4 w-4 text-brand-forest" />
-              <h3 className="text-sm font-bold text-brand-forest">
-                Live Streaming Database Inspector (Updates automatically on every write)
-              </h3>
-            </div>
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={searchFilter}
-                onChange={(e) => setSearchFilter(e.target.value)}
-                placeholder="Filter rows..."
-                className="rounded-xl border border-stone-300 px-3 py-1.5 text-xs"
-              />
-              <button
-                type="button"
-                onClick={() => exportCsv(currentRows)}
-                className="inline-flex items-center gap-1 rounded-xl border border-stone-300 px-3 py-1.5 text-xs font-semibold hover:bg-stone-100"
-              >
-                <Download className="h-3.5 w-3.5" /> CSV
-              </button>
+        <div className="rr-panel">
+          <div className="rr-panel-head">
+            <div className="flex flex-wrap gap-1.5">
+              {(Object.keys(tables ?? {}) as TableName[]).map((tbl) => (
+                <button
+                  key={tbl}
+                  type="button"
+                  onClick={() => setSelectedTable(tbl)}
+                  className={`rr-chip font-mono ${
+                    selectedTable === tbl ? 'rr-chip-pending' : 'rr-chip-neutral'
+                  }`}
+                >
+                  {tbl}{' '}
+                  <b className="ml-1 font-semibold">{tables?.[tbl].length ?? 0}</b>
+                </button>
+              ))}
             </div>
           </div>
 
-          <div className="mb-3 flex flex-wrap gap-1.5">
-            {(Object.keys(tables ?? {}) as TableName[]).map((tbl) => (
-              <button
-                key={tbl}
-                type="button"
-                onClick={() => setSelectedTable(tbl)}
-                className={`rounded-lg px-2.5 py-1 font-mono text-xs ${
-                  selectedTable === tbl
-                    ? 'bg-brand-amber font-bold text-stone-950'
-                    : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
-                }`}
-              >
-                {tbl} ({tables?.[tbl].length ?? 0})
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-3 border-b border-rule px-5 py-3">
+            <input
+              type="text"
+              value={searchFilter}
+              onChange={(e) => setSearchFilter(e.target.value)}
+              placeholder="Filter rows"
+              aria-label="Filter rows"
+              className="rr-input max-w-[320px]"
+            />
+            <button
+              type="button"
+              onClick={() => exportCsv(currentRows)}
+              className="rr-btn rr-btn-sm"
+            >
+              Export CSV
+            </button>
+            <span className="ml-auto rr-chip rr-chip-lit">
+              <span className="rr-dot bg-moss-500 animate-breathe" />
+              Streaming
+            </span>
           </div>
 
-          <div className="max-h-[460px] overflow-auto rounded-xl border border-stone-200">
+          <div className="rr-scroll max-h-[440px] overflow-auto">
             {currentRows.length === 0 ? (
-              <p className="p-4 text-xs text-stone-500">No rows in {selectedTable} yet.</p>
+              <p className="p-5 text-sm text-ink-soft">No rows in {selectedTable} yet.</p>
             ) : (
-              <table className="w-full border-collapse text-left text-xs">
-                <thead className="sticky top-0 bg-stone-100 text-[11px] uppercase text-stone-600">
+              <table className="rr-table">
+                <thead>
                   <tr>
                     {Object.keys(currentRows[0]).map((col) => (
-                      <th key={col} className="border-b border-stone-200 px-3 py-2 font-semibold">
-                        {col}
-                      </th>
+                      <th key={col}>{col}</th>
                     ))}
                   </tr>
                 </thead>
@@ -348,26 +353,23 @@ export function GovPortalView({
                     const isFlashed =
                       flashedIds[rowId] && Date.now() - flashedIds[rowId] < 4000;
                     return (
-                      <tr
-                        key={rowId}
-                        className={`border-b border-stone-100 hover:bg-stone-50 ${
-                          isFlashed ? 'animate-row-flash' : ''
-                        }`}
-                      >
+                      <tr key={rowId} className={isFlashed ? 'animate-row-flash' : ''}>
                         {Object.entries(row).map(([col, val]) => (
                           <td
                             key={col}
-                            className="max-w-[260px] truncate px-3 py-2 font-mono text-[11px] text-stone-800"
-                            title={typeof val === 'object' ? JSON.stringify(val) : String(val ?? '')}
+                            className="rr-id max-w-[260px] truncate"
+                            title={
+                              typeof val === 'object' ? JSON.stringify(val) : String(val ?? '')
+                            }
                           >
                             {col === 'image_url' && typeof val === 'string' ? (
                               <a
                                 href={val}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="text-brand-forest underline"
+                                className="rr-id text-lamp-700 underline underline-offset-2"
                               >
-                                View Blurred Photo
+                                View photo
                               </a>
                             ) : typeof val === 'object' && val !== null ? (
                               JSON.stringify(val)
@@ -386,322 +388,511 @@ export function GovPortalView({
         </div>
       )}
 
-      {/* TAB 2: OPERATIONS GIS MAP, PROOFS & AUDIT STREAM */}
+      {/* Sub-tab 2 — Map and Proofs */}
       {subTab === 'OPS' && (
-        <div className="grid gap-6 lg:grid-cols-12">
-          <div className="space-y-4 lg:col-span-7">
-            <div className="rounded-2xl border border-stone-300 bg-white p-4 shadow-sm">
-              <h3 className="mb-2 text-sm font-bold text-brand-forest">
-                Live Ward GIS Topology &amp; Feeder Outage Guard
-              </h3>
-              <WardMap poles={poles} workOrders={workOrders} heightClass="h-80" />
-            </div>
-
-            <div className="rounded-2xl border border-stone-300 bg-white p-4 shadow-sm">
-              <h3 className="mb-3 text-sm font-bold text-brand-forest">
-                Uploaded Face-Blurred Repair Proofs ({proofs.length})
-              </h3>
-              <div className="grid gap-3 sm:grid-cols-2">
-                {proofs.map((pr) => (
-                  <div key={pr.proof_id} className="rounded-xl border border-stone-200 p-2.5 text-xs">
-                    <img
-                      src={pr.image_url}
-                      alt={pr.proof_id}
-                      className="mb-2 h-36 w-full rounded-lg object-cover"
-                    />
-                    <div className="flex justify-between font-bold">
-                      <span>{pr.wo_id}</span>
-                      <span>
-                        {pr.routing_decision} ({Math.round(pr.ai_score * 100)}%)
-                      </span>
-                    </div>
-                    <p className="mt-1 text-[11px] text-stone-600">{pr.ai_breakdown.reasoning}</p>
-                    <p className="mt-1 text-[10px] text-stone-500">
-                      GPS: {pr.gps_distance_m}m · Faces Blurred: {pr.faces_blurred_count} ·{' '}
-                      {pr.ai_provider}
-                    </p>
-                  </div>
-                ))}
+        <div className="grid gap-5 lg:grid-cols-12">
+          <div className="space-y-5 lg:col-span-8">
+            <div className="rr-panel">
+              <div className="rr-panel-head">
+                <h2 className="rr-h3">Ward proofs on the map</h2>
+                <span className="rr-chip rr-chip-neutral">{proofs.length} proofs</span>
+              </div>
+              <div className="p-3">
+                <WardMap poles={poles} workOrders={workOrders} heightClass="h-[260px]" />
               </div>
             </div>
-          </div>
 
-          <div className="rounded-2xl border border-stone-300 bg-white p-4 shadow-sm lg:col-span-5">
-            <h3 className="mb-3 text-sm font-bold text-brand-forest">
-              Real-Time Event Stream ({auditEvents.length})
-            </h3>
-            <div className="max-h-[540px] space-y-2 overflow-y-auto text-xs">
-              {auditEvents.map((ev) => (
-                <div key={ev.event_id} className="rounded-xl border border-stone-200 bg-stone-50 p-2.5">
-                  <div className="flex justify-between text-[10px] text-stone-500">
-                    <span className="font-bold text-brand-forest">
-                      {ev.actor_role} · {ev.action}
-                    </span>
-                    <span>{new Date(ev.created_at).toLocaleTimeString()}</span>
-                  </div>
-                  <p className="mt-1 text-stone-800">{ev.summary}</p>
+            <div className="grid gap-4 sm:grid-cols-2">
+              {proofs.length === 0 ? (
+                <div className="rr-panel p-5 text-sm text-ink-soft sm:col-span-2">
+                  No repair proofs uploaded yet.
                 </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 3: JE REVIEW QUEUES, REOPENS & LQAS TIME-TRAVEL */}
-      {subTab === 'QUEUES' && (
-        <div className="space-y-5">
-          {/* Time Travel Simulator */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-300 bg-white p-4 shadow-sm">
-            <div className="flex items-center gap-2 text-xs">
-              <Clock className="h-4 w-4 text-brand-forest" />
-              <div>
-                <strong className="text-brand-forest">
-                  7-Day / 14-Day Verification Time-Travel Simulator
-                </strong>
-                <p className="text-stone-500">
-                  Simulate Day-4 SMS reminders, Day-7 silent batching into LQAS Escrow, and Day-14
-                  payouts.
-                </p>
-              </div>
-            </div>
-            <div className="flex gap-2">
-              {([4, 7, 14] as const).map((day) => (
-                <button
-                  key={day}
-                  type="button"
-                  onClick={() => void runTimeAdvance(day)}
-                  className="rounded-xl bg-brand-amber px-3 py-1.5 text-xs font-bold text-stone-950 hover:brightness-95"
-                >
-                  Advance → Day {day}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="grid gap-5 lg:grid-cols-2">
-            {/* Borderline AI Review Queue */}
-            <div className="rounded-2xl border border-stone-300 bg-white p-4 shadow-sm">
-              <h3 className="mb-3 text-sm font-bold text-brand-forest">
-                Borderline AI Human Review Queue (0.60–0.80) ({jeReviewOrders.length})
-              </h3>
-              {jeReviewOrders.length === 0 ? (
-                <p className="text-xs text-stone-500">No borderline proofs awaiting review.</p>
               ) : (
-                jeReviewOrders.map((wo) => {
-                  const pr = proofs.find((p) => p.wo_id === wo.wo_id);
-                  return (
-                    <div key={wo.wo_id} className="mb-3 rounded-xl border border-stone-200 p-3 text-xs">
-                      {pr && (
+                proofs.map((pr) => (
+                  <article key={pr.proof_id} className="rr-slip">
+                    <div className="rr-sheet">
+                      <div className="rr-night relative mb-3 aspect-[16/10] overflow-hidden rounded-lg">
                         <img
                           src={pr.image_url}
                           alt={pr.proof_id}
-                          className="mb-2 h-32 w-full rounded-lg object-cover"
+                          className="h-full w-full object-cover"
                         />
-                      )}
-                      <p className="font-bold">
-                        {wo.wo_id} · Score: {pr ? Math.round(pr.ai_score * 100) : '?'}%
-                      </p>
-                      <p className="mb-2 text-stone-600">{pr?.ai_breakdown.reasoning}</p>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void runJeAction(
-                              { action: 'APPROVE_PROOF', woId: wo.wo_id },
-                              `Approved ${wo.wo_id} -> Citizen confirm window started.`
-                            )
-                          }
-                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3 py-1.5 font-semibold text-white"
-                        >
-                          <Check className="h-3.5 w-3.5" /> Approve
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void runJeAction(
-                              { action: 'REJECT_PROOF', woId: wo.wo_id },
-                              `Rejected ${wo.wo_id} -> Contractor held.`
-                            )
-                          }
-                          className="inline-flex items-center gap-1 rounded-lg bg-rose-700 px-3 py-1.5 font-semibold text-white"
-                        >
-                          <X className="h-3.5 w-3.5" /> Reject
-                        </button>
                       </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="rr-id font-semibold">{pr.wo_id}</p>
+                        <span
+                          className={`rr-chip ${
+                            pr.routing_decision === 'PASS'
+                              ? 'rr-chip-lit'
+                              : pr.routing_decision === 'JE_REVIEW'
+                              ? 'rr-chip-pending'
+                              : 'rr-chip-dark'
+                          }`}
+                        >
+                          {pr.ai_score.toFixed(2)} {pr.routing_decision.toLowerCase()}
+                        </span>
+                      </div>
+                      <p className="mt-2 text-2xs text-ink-soft">
+                        GPS {pr.gps_distance_m} m · {pr.faces_blurred_count} faces blurred ·{' '}
+                        {pr.ai_provider}
+                      </p>
+                      <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-ink-soft">
+                        {pr.ai_breakdown.reasoning}
+                      </p>
                     </div>
-                  );
-                })
-              )}
-            </div>
-
-            {/* Citizen Reopen Escalations */}
-            <div className="rounded-2xl border border-stone-300 bg-white p-4 shadow-sm">
-              <h3 className="mb-3 text-sm font-bold text-rose-800">
-                Citizen Reopened Escalations (Bypasses Contractor) ({reopenedOrders.length})
-              </h3>
-              {reopenedOrders.length === 0 ? (
-                <p className="text-xs text-stone-500">No citizen-reopened escalations.</p>
-              ) : (
-                reopenedOrders.map((wo) => (
-                  <div key={wo.wo_id} className="mb-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs">
-                    <p className="font-bold text-rose-950">
-                      {wo.wo_id} · Pole {wo.pole_id} · Escrow Frozen (₹{wo.payout_inr})
-                    </p>
-                    <p className="mb-2 text-rose-900">
-                      Citizen replied "2 = Still Dark". Contractor locked out pending JE inspection.
-                    </p>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void runJeAction(
-                            {
-                              action: 'RESOLVE_REOPEN',
-                              woId: wo.wo_id,
-                              verdict: 'STILL_DARK',
-                            },
-                            `Confirmed dark on ${wo.wo_id} — re-dispatched with penalty.`
-                          )
-                        }
-                        className="rounded-lg bg-rose-700 px-3 py-1.5 font-semibold text-white"
-                      >
-                        Confirm Still Dark &amp; Penalize
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void runJeAction(
-                            {
-                              action: 'RESOLVE_REOPEN',
-                              woId: wo.wo_id,
-                              verdict: 'VERIFIED_LIT',
-                            },
-                            `JE verified ${wo.wo_id} lit on site -> Closed.`
-                          )
-                        }
-                        className="rounded-lg bg-emerald-700 px-3 py-1.5 font-semibold text-white"
-                      >
-                        Pole Actually Lit (Close)
-                      </button>
-                    </div>
-                  </div>
+                  </article>
                 ))
               )}
             </div>
           </div>
 
-          {/* 15% LQAS Supervisor Spot Audits */}
-          <div className="rounded-2xl border border-stone-300 bg-white p-4 shadow-sm">
-            <h3 className="mb-3 text-sm font-bold text-brand-forest">
-              15% Supervisor LQAS Spot-Check Batches ({batches.length})
-            </h3>
-            {batches.length === 0 ? (
-              <p className="text-xs text-stone-500">
-                Advance Time to Day 7 while a ticket is waiting for citizen confirmation to create a
-                14-day LQAS silent batch.
-              </p>
-            ) : (
-              <div className="space-y-3">
-                {batches.map((b) => {
-                  const batchOrder = activeBatchOrders.find((w) => w.escrow_batch_id === b.batch_id);
-                  return (
-                    <div key={b.batch_id} className="rounded-xl border border-stone-200 p-3 text-xs">
-                      <div className="mb-1 flex flex-wrap justify-between font-bold">
-                        <span>
-                          {b.batch_id} · Contractor {b.contractor_id} · ₹{b.total_inr}
-                        </span>
-                        <span>{b.status}</span>
-                      </div>
-                      <p className="mb-2 text-stone-600">
-                        Tickets: {b.ticket_count} · Sample Checked: {b.sample_checked}/
-                        {b.sample_required} · Failed: {b.sample_failed}
-                      </p>
-                      {batchOrder &&
-                        (b.status === 'CONDITIONAL_14D' || b.status === 'SPOT_CHECKING') && (
-                          <div className="flex flex-wrap gap-2">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void runJeAction(
-                                  {
-                                    action: 'SUBMIT_LQAS_AUDIT',
-                                    batchId: b.batch_id,
-                                    woId: batchOrder.wo_id,
-                                    verdict: 'VERIFIED_LIT',
-                                  },
-                                  `Spot check on ${batchOrder.wo_id} PASSED — LQAS updated.`
-                                )
-                              }
-                              className="rounded-lg bg-emerald-700 px-3 py-1.5 font-semibold text-white"
-                            >
-                              Spot-Check {batchOrder.wo_id}: Verified Lit
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void runJeAction(
-                                  {
-                                    action: 'SUBMIT_LQAS_AUDIT',
-                                    batchId: b.batch_id,
-                                    woId: batchOrder.wo_id,
-                                    verdict: 'STILL_DARK',
-                                  },
-                                  `Spot check FAILED — ENTIRE batch ${b.batch_id} FROZEN for 100% audit!`
-                                )
-                              }
-                              className="rounded-lg bg-rose-700 px-3 py-1.5 font-semibold text-white"
-                            >
-                              Spot-Check {batchOrder.wo_id}: Still Dark (Freeze Whole Batch)
-                            </button>
-                          </div>
-                        )}
-                    </div>
-                  );
-                })}
+          <div className="lg:col-span-4">
+            <div className="rr-panel">
+              <div className="rr-panel-head">
+                <h2 className="rr-h3">Audit trail</h2>
+                <span className="rr-chip rr-chip-neutral">
+                  <span className="rr-dot bg-moss-500 animate-breathe" />
+                  Live
+                </span>
               </div>
-            )}
+              <ul className="rr-scroll max-h-[520px] divide-y divide-rule overflow-y-auto">
+                {auditEvents.map((ev) => (
+                  <li key={ev.event_id} className="px-5 py-3">
+                    <p className="text-[0.8125rem]">{ev.summary}</p>
+                    <p className="mt-0.5 font-mono text-2xs text-ink-faint">
+                      {ev.actor_role} · {ev.action} ·{' '}
+                      {new Date(ev.created_at).toLocaleTimeString()}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </div>
           </div>
         </div>
       )}
 
-      {/* TAB 4: COMMISSIONER KPI DASHBOARD */}
+      {/* Sub-tab 3 — JE Review Queues & LQAS */}
+      {subTab === 'QUEUES' && (
+        <div className="space-y-5">
+          <div className="rr-panel">
+            <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+              <div>
+                <h2 className="rr-h3">Time-travel simulator</h2>
+                <p className="rr-sub mt-0.5">
+                  Move the clock to test Day-4 reminders, Day-7 LQAS batching, and Day-14 escrow
+                  release.
+                </p>
+              </div>
+              <div className="rr-tabs">
+                <button
+                  type="button"
+                  className="rr-tab"
+                  data-active={activeSimDay === 0}
+                  onClick={() => setActiveSimDay(0)}
+                >
+                  Today
+                </button>
+                <button
+                  type="button"
+                  className="rr-tab"
+                  data-active={activeSimDay === 4}
+                  onClick={() => void runTimeAdvance(4)}
+                >
+                  Day 4<span className="font-normal text-ink-faint">reminder</span>
+                </button>
+                <button
+                  type="button"
+                  className="rr-tab"
+                  data-active={activeSimDay === 7}
+                  onClick={() => void runTimeAdvance(7)}
+                >
+                  Day 7<span className="font-normal text-ink-faint">lqas batch</span>
+                </button>
+                <button
+                  type="button"
+                  className="rr-tab"
+                  data-active={activeSimDay === 14}
+                  onClick={() => void runTimeAdvance(14)}
+                >
+                  Day 14<span className="font-normal text-ink-faint">release</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid gap-5 lg:grid-cols-2">
+            {/* Borderline Proofs */}
+            <div className="rr-panel">
+              <div className="rr-panel-head">
+                <div>
+                  <h2 className="rr-h3">Borderline proofs</h2>
+                  <p className="rr-sub mt-0.5">The AI scored these 0.60 to 0.80. You decide.</p>
+                </div>
+                <span className="rr-chip rr-chip-pending">{jeReviewOrders.length} waiting</span>
+              </div>
+              <div className="divide-y divide-rule">
+                {jeReviewOrders.length === 0 ? (
+                  <p className="p-5 text-sm text-ink-soft">No borderline proofs awaiting review.</p>
+                ) : (
+                  jeReviewOrders.map((wo) => {
+                    const pr = proofs.find((p) => p.wo_id === wo.wo_id);
+                    return (
+                      <div key={wo.wo_id} className="p-5">
+                        <div className="flex gap-4">
+                          {pr && (
+                            <img
+                              src={pr.image_url}
+                              alt={pr.proof_id}
+                              className="rr-night h-20 w-28 flex-none rounded-lg object-cover"
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <p className="rr-id font-semibold">
+                              {wo.wo_id} · {wo.pole_id}
+                            </p>
+                            <div className="mt-1.5 flex items-center gap-2">
+                              <span className="rr-chip rr-chip-pending">
+                                score {pr ? pr.ai_score.toFixed(2) : '?'}
+                              </span>
+                            </div>
+                            <p className="mt-2 text-[0.8125rem] leading-relaxed text-ink-soft">
+                              {pr?.ai_breakdown.reasoning}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="mt-3.5 grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void runJeAction(
+                                { action: 'APPROVE_PROOF', woId: wo.wo_id },
+                                `Approved ${wo.wo_id} -> Citizen confirmation started.`
+                              )
+                            }
+                            className="rr-btn rr-btn-sm rr-btn-primary"
+                          >
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void runJeAction(
+                                { action: 'REJECT_PROOF', woId: wo.wo_id },
+                                `Rejected ${wo.wo_id} -> Contractor held.`
+                              )
+                            }
+                            className="rr-btn rr-btn-sm rr-btn-danger"
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* Citizen Reopens + LQAS Spot Checks */}
+            <div className="space-y-5">
+              <div className="rr-panel">
+                <div className="rr-panel-head">
+                  <div>
+                    <h2 className="rr-h3">Citizens who reopened</h2>
+                    <p className="rr-sub mt-0.5">
+                      They replied 2 (still dark). Bypasses contractor directly to you.
+                    </p>
+                  </div>
+                  <span className="rr-chip rr-chip-dark">{reopenedOrders.length} open</span>
+                </div>
+                <div className="rr-panel-body space-y-4">
+                  {reopenedOrders.length === 0 ? (
+                    <p className="text-sm text-ink-soft">No citizen-reopened escalations.</p>
+                  ) : (
+                    reopenedOrders.map((wo) => (
+                      <div key={wo.wo_id} className="rr-quiet p-3.5">
+                        <p className="rr-id font-semibold">
+                          {wo.wo_id} · {wo.pole_id} · ₹{wo.payout_inr} frozen
+                        </p>
+                        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void runJeAction(
+                                {
+                                  action: 'RESOLVE_REOPEN',
+                                  woId: wo.wo_id,
+                                  verdict: 'STILL_DARK',
+                                },
+                                `Confirmed dark on ${wo.wo_id} — re-dispatched with penalty.`
+                              )
+                            }
+                            className="rr-btn rr-btn-sm rr-btn-danger"
+                          >
+                            Confirm dark and penalise
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void runJeAction(
+                                {
+                                  action: 'RESOLVE_REOPEN',
+                                  woId: wo.wo_id,
+                                  verdict: 'VERIFIED_LIT',
+                                },
+                                `JE verified ${wo.wo_id} lit on site -> Closed.`
+                              )
+                            }
+                            className="rr-btn rr-btn-sm"
+                          >
+                            Pole is actually lit
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              <div className="rr-panel">
+                <div className="rr-panel-head">
+                  <div>
+                    <h2 className="rr-h3">Supervisor spot checks</h2>
+                    <p className="rr-sub mt-0.5">
+                      15% of every silent batch is re-checked on the ground.
+                    </p>
+                  </div>
+                </div>
+                <div className="rr-panel-body space-y-3.5">
+                  {batches.length === 0 ? (
+                    <p className="text-sm text-ink-soft">
+                      Advance clock to Day 7 while a ticket is awaiting citizen confirmation to
+                      create a 14-day LQAS batch.
+                    </p>
+                  ) : (
+                    batches.map((b) => {
+                      const batchOrder = activeBatchOrders.find(
+                        (w) => w.escrow_batch_id === b.batch_id
+                      );
+                      const isFrozen = b.status === 'FROZEN_100PCT_AUDIT';
+                      return (
+                        <div key={b.batch_id} className="rr-quiet p-3.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="rr-id font-semibold">{b.batch_id}</p>
+                            <span
+                              className={`rr-chip ${
+                                isFrozen
+                                  ? 'rr-chip-dark'
+                                  : b.status === 'RELEASED'
+                                  ? 'rr-chip-lit'
+                                  : 'rr-chip-pending'
+                              }`}
+                            >
+                              {b.sample_checked} of {b.sample_required} sampled · {b.status}
+                            </span>
+                          </div>
+                          {batchOrder &&
+                            (b.status === 'CONDITIONAL_14D' || b.status === 'SPOT_CHECKING') && (
+                              <div className="mt-3 grid grid-cols-2 gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void runJeAction(
+                                      {
+                                        action: 'SUBMIT_LQAS_AUDIT',
+                                        batchId: b.batch_id,
+                                        woId: batchOrder.wo_id,
+                                        verdict: 'VERIFIED_LIT',
+                                      },
+                                      `Spot check on ${batchOrder.wo_id} PASSED.`
+                                    )
+                                  }
+                                  className="rr-btn rr-btn-sm rr-btn-primary"
+                                >
+                                  Verified lit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void runJeAction(
+                                      {
+                                        action: 'SUBMIT_LQAS_AUDIT',
+                                        batchId: b.batch_id,
+                                        woId: batchOrder.wo_id,
+                                        verdict: 'STILL_DARK',
+                                      },
+                                      `Spot check FAILED — batch ${b.batch_id} FROZEN for 100% audit.`
+                                    )
+                                  }
+                                  className="rr-btn rr-btn-sm rr-btn-danger"
+                                >
+                                  Still dark, freeze batch
+                                </button>
+                              </div>
+                            )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Sub-tab 4 — Commissioner KPIs */}
       {subTab === 'METRICS' && (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-2xl border border-stone-300 bg-white p-5 shadow-sm">
-            <p className="text-xs font-semibold text-stone-500">Verified Closure Rate</p>
-            <p className="mt-1 text-2xl font-bold text-brand-forest">
-              {totalOrders ? Math.round((verifiedClosed / totalOrders) * 100) : 0}%
-            </p>
-            <p className="mt-1 text-[11px] text-stone-500">
-              Baseline before Roshni Raseed: 0% · Pilot Target: ≥ 65%
-            </p>
+        <div className="space-y-5">
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="rr-kpi">
+              <p className="text-[0.8125rem] text-ink-soft">Closures with verified proof</p>
+              <p className="rr-kpi-n text-moss-600">
+                {verifiedPct}
+                <span className="text-xl font-medium text-ink-soft">%</span>
+              </p>
+              <div className="rr-meter mt-1">
+                <i className="bg-moss-500" style={{ width: `${verifiedPct}%` }} />
+              </div>
+              <p className="text-2xs text-ink-soft">
+                Target 65% · was 0% before Roshni Raseed
+              </p>
+            </div>
+
+            <div className="rr-kpi">
+              <p className="text-[0.8125rem] text-ink-soft">Payouts blocked / frozen</p>
+              <p className="rr-kpi-n text-clay-600">
+                ₹{blockedFraudInr.toLocaleString('en-IN')}
+              </p>
+              <div className="rr-meter mt-1">
+                <i
+                  className="bg-clay-500"
+                  style={{ width: blockedFraudInr > 0 ? '48%' : '0%' }}
+                />
+              </div>
+              <p className="text-2xs text-ink-soft">
+                Phantom or reopened closures held before release
+              </p>
+            </div>
+
+            <div className="rr-kpi">
+              <p className="text-[0.8125rem] text-ink-soft">Work orders against receipts</p>
+              <p className="rr-kpi-n">
+                {totalOrders}
+                <span className="text-xl font-medium text-ink-soft">
+                  {' '}
+                  / {tables?.citizen_receipts.length ?? 0}
+                </span>
+              </p>
+              <div className="rr-meter mt-1">
+                <i
+                  className="bg-lamp-400"
+                  style={{
+                    width: `${
+                      tables?.citizen_receipts.length
+                        ? Math.min(100, Math.round((totalOrders / tables.citizen_receipts.length) * 100))
+                        : 0
+                    }%`,
+                  }}
+                />
+              </div>
+              <p className="text-2xs text-ink-soft">15 m clustering preserves every receipt</p>
+            </div>
+
+            <div className="rr-kpi">
+              <p className="text-[0.8125rem] text-ink-soft">Faces blurred before upload</p>
+              <p className="rr-kpi-n text-iris-600">{facesBlurredTotal}</p>
+              <div className="rr-meter mt-1">
+                <i className="bg-iris-500" style={{ width: '100%' }} />
+              </div>
+              <p className="text-2xs text-ink-soft">
+                Redacted on-device under the DPDP Act
+              </p>
+            </div>
           </div>
-          <div className="rounded-2xl border border-stone-300 bg-white p-5 shadow-sm">
-            <p className="text-xs font-semibold text-stone-500">Blocked / Frozen Payouts</p>
-            <p className="mt-1 text-2xl font-bold text-rose-700">
-              ₹{blockedFraudInr.toLocaleString('en-IN')}
-            </p>
-            <p className="mt-1 text-[11px] text-stone-500">
-              Phantom/spoofed closures held before release
-            </p>
-          </div>
-          <div className="rounded-2xl border border-stone-300 bg-white p-5 shadow-sm">
-            <p className="text-xs font-semibold text-stone-500">Work Orders vs Receipts</p>
-            <p className="mt-1 text-2xl font-bold text-brand-forest">
-              {totalOrders} / {tables?.citizen_receipts.length ?? 0}
-            </p>
-            <p className="mt-1 text-[11px] text-stone-500">
-              15m clustering preserves 100% of citizen receipts
-            </p>
-          </div>
-          <div className="rounded-2xl border border-stone-300 bg-white p-5 shadow-sm">
-            <p className="text-xs font-semibold text-stone-500">DPDP Privacy Redactions</p>
-            <p className="mt-1 text-2xl font-bold text-emerald-700">
-              {proofs.reduce((s, p) => s + p.faces_blurred_count, 0)} faces
-            </p>
-            <p className="mt-1 text-[11px] text-stone-500">
-              Blurred on-device prior to Storage &amp; Gemini API
-            </p>
+
+          <div className="rr-panel">
+            <div className="rr-panel-head">
+              <h2 className="rr-h3">Ward 12 verified closure trajectory</h2>
+              <span className="rr-chip rr-chip-neutral">Live rate: {verifiedPct}%</span>
+            </div>
+            <div className="rr-panel-body">
+              <svg
+                viewBox="0 0 900 190"
+                className="w-full"
+                role="img"
+                aria-label={`Verified closure rate against 65% pilot target; current live rate ${verifiedPct}%`}
+              >
+                <g stroke="#DCE0D6" strokeWidth="1">
+                  <path d="M56 30h824M56 57.5h824M56 85h824M56 112.5h824M56 140h824" />
+                </g>
+                <g
+                  fontSize="10"
+                  fill="#8A968E"
+                  fontFamily="IBM Plex Mono, monospace"
+                  textAnchor="end"
+                >
+                  <text x="48" y="33">
+                    100
+                  </text>
+                  <text x="48" y="88">
+                    50
+                  </text>
+                  <text x="48" y="143">
+                    0
+                  </text>
+                </g>
+                <path
+                  d="M56 68.5h824"
+                  stroke="#5C9A74"
+                  strokeWidth="1.3"
+                  strokeDasharray="6 5"
+                />
+                <text
+                  x="64"
+                  y="64"
+                  fontSize="10"
+                  fill="#36634A"
+                  fontFamily="IBM Plex Mono, monospace"
+                >
+                  pilot target 65%
+                </text>
+                <path
+                  d={`M56 140 L262 126 L468 106 L674 ${Math.min(132, liveEndY + 12)} L880 ${liveEndY} L880 140 L56 140 Z`}
+                  fill="#E2BB6D"
+                  fillOpacity=".18"
+                />
+                <path
+                  d={`M56 140 L262 126 L468 106 L674 ${Math.min(132, liveEndY + 12)} L880 ${liveEndY}`}
+                  fill="none"
+                  stroke="#C58B30"
+                  strokeWidth="2.5"
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                />
+                <circle cx="880" cy={liveEndY} r="4.5" fill="#C58B30" />
+                <text
+                  x="874"
+                  y={Math.max(18, liveEndY - 9)}
+                  fontSize="12"
+                  fontWeight="600"
+                  fill="#8A5A1B"
+                  textAnchor="end"
+                  fontFamily="IBM Plex Mono, monospace"
+                >
+                  {verifiedPct}%
+                </text>
+                <text
+                  x="56"
+                  y="175"
+                  fontSize="10"
+                  fill="#843F33"
+                  fontFamily="IBM Plex Mono, monospace"
+                >
+                  baseline 0% verified before Roshni Raseed
+                </text>
+              </svg>
+            </div>
           </div>
         </div>
       )}

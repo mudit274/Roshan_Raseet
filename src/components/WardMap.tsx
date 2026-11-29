@@ -15,7 +15,7 @@ export function WardMap({
   workOrders = [],
   selectedPoleId,
   onSelectPole,
-  heightClass = 'h-72',
+  heightClass = 'h-[330px]',
 }: WardMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -64,10 +64,10 @@ export function WardMap({
         L.polyline(
           list.map((p) => [p.lat, p.lon] as [number, number]),
           {
-            color: anyOutage ? '#7C3AED' : '#64748B',
+            color: anyOutage ? '#8278A6' : '#8A968E',
             weight: 3,
             dashArray: '6 6',
-            opacity: 0.7,
+            opacity: 0.75,
           }
         )
           .bindTooltip(`Feeder: ${feederId}`)
@@ -75,7 +75,7 @@ export function WardMap({
       }
     }
 
-    // Draw 15m clustering rings + markers
+    // Draw 15m clustering rings + markers re-paletted to clay/iris/moss
     for (const pole of poles) {
       const openWo = workOrders.find(
         (w) =>
@@ -86,27 +86,28 @@ export function WardMap({
       const isSelected = pole.pole_id === selectedPoleId;
       const color =
         pole.status === 'FEEDER_OUTAGE'
-          ? '#7C3AED'
+          ? '#8278A6'
           : openWo || pole.status === 'FAULT_REPORTED'
-          ? '#DC2626'
-          : '#16A34A';
+          ? '#BE6A5A'
+          : '#5C9A74';
 
       if (openWo || isSelected) {
         L.circle([pole.lat, pole.lon], {
           radius: 15,
-          color: isSelected ? '#E59A2B' : color,
-          fillColor: isSelected ? '#E59A2B' : color,
+          color: isSelected ? '#C58B30' : color,
+          fillColor: isSelected ? '#C58B30' : color,
           fillOpacity: 0.14,
           weight: 1.5,
+          dashArray: '5 4',
         }).addTo(layer);
       }
 
       const marker = L.circleMarker([pole.lat, pole.lon], {
-        radius: isSelected ? 10 : 8,
-        color: isSelected ? '#1F3A2E' : '#FFFFFF',
+        radius: isSelected ? 10 : 7.5,
+        color: isSelected ? '#2E3A33' : '#FBFCF9',
         weight: isSelected ? 3 : 2,
         fillColor: color,
-        fillOpacity: 0.95,
+        fillOpacity: 0.96,
       });
 
       const complaintsLabel = openWo
@@ -114,7 +115,7 @@ export function WardMap({
         : '';
 
       marker.bindPopup(
-        `<div style="font-size:12px;line-height:1.4">
+        `<div style="font-size:12px;line-height:1.45">
           <b>${pole.stencil_code}</b> (${pole.pole_id})<br/>
           ${pole.landmark_names[0] || pole.ward_name}<br/>
           Status: <b>${pole.status}</b> | ${pole.contract_mode}${complaintsLabel}
@@ -133,9 +134,17 @@ export function WardMap({
     }
   }, [poles, workOrders, selectedPoleId, onSelectPole]);
 
+  const selected = poles.find((p) => p.pole_id === selectedPoleId);
+
   return (
-    <div className={`w-full overflow-hidden rounded-xl border border-stone-300 bg-stone-100 ${heightClass}`}>
+    <div className={`relative w-full overflow-hidden rounded-2xl border border-rule bg-[#E6EAE1] ${heightClass}`}>
       <div ref={containerRef} className="h-full w-full" />
+      {selected && (
+        <div className="pointer-events-none absolute bottom-3 left-3 z-[400] rounded-lg border border-rule bg-paper/95 px-3 py-2 shadow-panel backdrop-blur">
+          <p className="text-2xs text-ink-soft">Selected</p>
+          <p className="rr-id font-semibold">{selected.pole_id}</p>
+        </div>
+      )}
     </div>
   );
 }
