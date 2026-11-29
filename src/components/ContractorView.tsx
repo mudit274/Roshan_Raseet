@@ -767,7 +767,7 @@ export function ContractorView({
                 )}
 
                 {errorMsg && (
-                  <div className="rounded-xl border border-clay-500/30 bg-[#f8edea] p-3.5 text-sm text-clay-700">
+                  <div className="rounded-xl border border-clay-500/30 bg-bad-bg p-3.5 text-sm text-clay-700">
                     {errorMsg}
                   </div>
                 )}
@@ -779,7 +779,7 @@ export function ContractorView({
                         ? 'border-moss-100 bg-moss-50 text-moss-700'
                         : auditResult.decision === 'JE_REVIEW'
                         ? 'border-lamp-100 bg-lamp-50 text-lamp-700'
-                        : 'border-clay-500/30 bg-[#f8edea] text-clay-700'
+                        : 'border-clay-500/30 bg-bad-bg text-clay-700'
                     }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-3">

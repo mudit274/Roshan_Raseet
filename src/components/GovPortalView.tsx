@@ -18,6 +18,7 @@ interface GovPortalViewProps {
   session: AuthSession | null;
   onSessionChange: (session: AuthSession | null) => void;
   realtimeNotice: RealtimeChangeNotice | null;
+  preferQueues?: number;
 }
 
 type GovTables = {
@@ -38,12 +39,19 @@ export function GovPortalView({
   session,
   onSessionChange,
   realtimeNotice,
+  preferQueues = 0,
 }: GovPortalViewProps) {
   const [loginCode, setLoginCode] = useState('JE-PAT-12');
   const [pin, setPin] = useState('3333');
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [subTab, setSubTab] = useState<'DB' | 'OPS' | 'QUEUES' | 'METRICS'>('DB');
+
+  useEffect(() => {
+    if (preferQueues > 0) {
+      setSubTab('QUEUES');
+    }
+  }, [preferQueues]);
   const [selectedTable, setSelectedTable] = useState<TableName>('work_orders');
   const [searchFilter, setSearchFilter] = useState('');
   const [tables, setTables] = useState<GovTables | null>(null);
@@ -823,7 +831,7 @@ export function GovPortalView({
                 role="img"
                 aria-label={`Verified closure rate against 65% pilot target; current live rate ${verifiedPct}%`}
               >
-                <g stroke="#DCE0D6" strokeWidth="1">
+                <g stroke="var(--line)" strokeWidth="1">
                   <path d="M56 30h824M56 57.5h824M56 85h824M56 112.5h824M56 140h824" />
                 </g>
                 <g

@@ -63,17 +63,22 @@ export interface HealthStatus {
 export const api = {
   health: () => apiRequest<HealthStatus>('/api/health'),
 
-  publicFeed: (phoneMasked?: string) =>
-    apiRequest<{
+  publicFeed: (phoneMasked?: string, receiptToken?: string) => {
+    const params = new URLSearchParams();
+    if (phoneMasked) params.set('phoneMasked', phoneMasked);
+    if (receiptToken) params.set('receiptToken', receiptToken);
+    const qs = params.toString();
+    return apiRequest<{
       ok: boolean;
       poles: Pole[];
       workOrders: WorkOrder[];
       smsLogs: SMSLog[];
-    }>(
-      phoneMasked
-        ? `/api/public-feed?phoneMasked=${encodeURIComponent(phoneMasked)}`
-        : '/api/public-feed'
-    ),
+      recentReceipts?: CitizenReceipt[];
+      repairProofs?: RepairProof[];
+      auditEvents?: AuditEvent[];
+      trackedReceipt?: CitizenReceipt | null;
+    }>(qs ? `/api/public-feed?${qs}` : '/api/public-feed');
+  },
 
   getSession: () => apiRequest<{ session: AuthSession | null }>('/api/auth-login'),
 
