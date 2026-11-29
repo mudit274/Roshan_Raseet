@@ -18,16 +18,22 @@ export interface GeminiLandmarkVerdict {
   spoken_pole_hint: string;
 }
 
-const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-flash-latest';
+const DEFAULT_MODEL = (process.env.GEMINI_MODEL || 'gemini-flash-latest').trim();
+
+function getCleanGeminiKey(): string {
+  const key = (process.env.GEMINI_API_KEY || '').trim();
+  if (!key || key.startsWith('PASTE_') || key.startsWith('YOUR_')) return '';
+  return key;
+}
 
 export function isGeminiConfigured(): boolean {
-  return Boolean(process.env.GEMINI_API_KEY);
+  return Boolean(getCleanGeminiKey());
 }
 
 async function callGeminiJson<T>(payload: Record<string, unknown>): Promise<T> {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = getCleanGeminiKey();
   if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured.');
+    throw new Error('GEMINI_API_KEY is not configured or still contains placeholder text.');
   }
 
   const modelsToTry = Array.from(
